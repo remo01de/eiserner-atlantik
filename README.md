@@ -22,6 +22,8 @@ cd frontend && npm test            # Vitest: Mathematik, Simulation, Waffen, Gel
 cd backend && npm test             # node:test + supertest gegen pg-mem (ohne Docker)
 ```
 
+Die CI (`.github/workflows/ci.yml`) führt bei jedem Push auf `main` und bei Pull Requests beide Testsuiten aus, baut das Frontend und die Docker-Images.
+
 Ohne Backend läuft das Spiel vollständig. Spielstände liegen dann nur im Browser, und die Bestenliste ist nicht verfügbar.
 
 ## Umfang
