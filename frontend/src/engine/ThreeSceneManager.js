@@ -1,7 +1,7 @@
 // 3D-Ozean, Himmel, Wetter, Schiffs-Rendering und Treffer-Effekte.
 // Ein gemeinsamer WebGL-Renderer wird zwischen Brücke, UZO und Sehrohr umgehängt.
 import * as THREE from 'three'
-import { DEG, METERS_PER_NM, NM_PER_DEG_LAT, distanceNm } from '../utils/geo.js'
+import { DEG, METERS_PER_NM, NM_PER_DEG_LAT, distanceNm, movePosition } from '../utils/geo.js'
 import { sunPosition } from '../utils/astro.js'
 import { shipDimensions } from '../data/ships.js'
 import { allShips } from './shipPositions.js'
@@ -60,6 +60,12 @@ class ThreeSceneManager {
     on('depthCharge', ({ lat, lon, depth }) => depth < 120 && this.effects.explosion(lat, lon, { water: Math.max(0.25, 1 - depth / 120) }))
     on('shellSplash', ({ lat, lon }) => this.effects.explosion(lat, lon, { water: 0.18 }))
     on('shellHit', ({ lat, lon }) => this.effects.explosion(lat, lon, { dud: true }))
+    // Deckgeschütz: Mündungsfeuer vor dem Visier in Schussrichtung, Aufschlag am Ziel
+    on('deckGunFire', ({ lat, lon, bearing }) => {
+      const m = movePosition(lat, lon, bearing, 25 / METERS_PER_NM)
+      this.effects.explosion(m.lat, m.lon, { kind: 'muzzle' })
+    })
+    on('shellImpact', ({ lat, lon, hit }) => this.effects.explosion(lat, lon, hit ? { kind: 'shell' } : { water: 0.2 }))
   }
 
   /**

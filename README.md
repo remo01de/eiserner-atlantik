@@ -43,6 +43,7 @@ Ohne Backend läuft das Spiel vollständig. Spielstände liegen dann nur im Brow
 | Torpedos G7a/G7e: Ausstoß, Eindrehen, Treffer am Rumpf, Unterlaufen bei zu großer Tiefe, Versager, Laufstrecke, Nachladen aus der Reserve | fertig |
 | Schäden: Treffer → Nachzügler oder Untergang mit Schlagseite, Feuer, Rauch; BRT-Gutschrift, Versenkungsliste | fertig |
 | Three.js-Szene: Ozean-Shader, Himmel nach Sonnenstand, Nebel nach Sichtweite, prozedurale Schiffe (7 Typen), Explosionen, Blasenbahn G7a | fertig |
+| Deckgeschütz 8,8 cm (F2, Taste G): Bedienung an Deck, Visier mit Entfernungseinstellung, Ballistik mit Streuung, Aufschlagbeobachtung, 220 Schuss | fertig |
 | F5 Horchraum: drehbares GHG mit Hörstrahl ±8°, Peilschreiber (Peilung über Zeit), Ansprache und Trend, ASDIC-Warnung, Ton je Quelle | fertig |
 | Geleitschutz-KI PATROL → INVESTIGATE → ATTACK → RETURN mit ASDIC, Wasserbomben, Geschützfeuer | fertig |
 | Schadensmodell U-Boot: Druckkörper, Wassereinbruch, Durchsacken, sinkende Zerstörtiefe, Leckwehr | fertig |
@@ -60,6 +61,15 @@ Ohne Backend läuft das Spiel vollständig. Spielstände liegen dann nur im Brow
 5. Leertaste. Der Rechner führt die Lösung per Koppelrechnung weiter, solange Kurs und Fahrt stimmen.
 
 Nachts lässt sich aufgetaucht mit der UZO angreifen (F4 über Wasser).
+
+### Deckgeschütz
+
+1. Aufgetaucht F2, **G** schaltet auf das Geschützvisier. „Geschützbedienung an Deck“ dauert 45 s; bei mehr als 3 m Seegang geht es nicht.
+2. Ziel ins Fadenkreuz drehen, **E** schätzt die Entfernung (± 8 %), ↑↓ oder Mausrad stellen das Visier nach.
+3. Leertaste feuert (alle 5 s). Jeder Aufschlag wird beobachtet: „kurz, ca. 75 m“, „weit“, „links/rechts vorbei“ oder „Treffer“. Danach das Visier korrigieren.
+4. Achteraus (± 30°) verdeckt der Turm das Schussfeld, dann das Boot andrehen.
+
+Mündungsfeuer und Knall verraten das Boot sofort, Geleitboote im Umkreis von 12 sm (nachts 8 sm) laufen an. Das Geschütz ist für Einzelfahrer und angeschlagene Nachzügler gedacht und spart Torpedos. Alarmtauchen mit Bedienung an Deck verzögert das Tauchen um 15 s.
 
 ### Überleben
 
@@ -98,6 +108,8 @@ Im PRD waren die Formelblöcke leer. Diese Annahmen sind umgesetzt (`engine/uboa
 **Geleitschutz-Annahmen** (`engine/EscortAI.js`): Ausguck-Prüfung alle 5 s, Treffer-Wahrscheinlichkeit des Pings `0,65 · (1 − (d/3,5)²) · (0,55 + 0,45 · |sin Lage|)`, bei mehr als 3 m Seegang × 0,6, unter 120 m × 0,75. Angriffe laufen mit 15 kn, Suchen mit bis zu 24 kn (Korvetten max. 16 kn). Muster aus 6–10 Bomben im Abstand von 4 s, 40 Bomben je Bewacher, Suche höchstens 50 min und bis 22 sm vom Geleitzug.
 
 **Wassereinbruch**: Absinken `0,004 m/s je t/h`. Die Tiefenruder heben `0,5 m/s · clamp(v/4 kn, 0,25, 1)`. Die Leckwehr dichtet `max(3, 25 %)` t/h pro Stunde ab, aufgetaucht dreimal so schnell. Zerstörtiefe `160 m · (0,55 + 0,45 · Rumpf %)`.
+
+**Deckgeschütz** (`engine/DeckGun.js`): Mündungsgeschwindigkeit 760 m/s, im Mittel 600 m/s Flug. Fallwinkel `atan(1,6 · g · R / (2 v₀²))` (≈ 1,8° auf 2 km). Treffer, wenn die fallende Granate auf Höhe des Schiffs noch unter Freibord + 6 m liegt. Streuung 1σ: Entfernung `1,2 % · R + 15 m`, Seite 0,25°, jeweils × Seegang × Dämmerung/Nacht × eigene Fahrt über 8 kn. Ein Treffer richtet 0,05–0,1 Schaden an (Torpedo 0,55–1,1), mit 12 % Brandgefahr; ein kleiner Frachter braucht etwa 8–12 Treffer.
 
 **Marinequadrate**: Vereinfachtes Raster mit 8×8 Großquadraten zu je 3,25° × 6,5°, Unterquadrate 11–99 (Zeile/Spalte). Die bekannten Quadrate (AE, AF, AK, AL, AM, AN, BC, BD, BE, BF) liegen ungefähr an ihrer historischen Stelle, das Raster ist aber nicht das Original-Gradnetz.
 

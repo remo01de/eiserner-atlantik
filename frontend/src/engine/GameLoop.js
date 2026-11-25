@@ -5,6 +5,7 @@ import { updateSensors } from './SensorSystem.js'
 import { updateShips } from './DamageSystem.js'
 import { hasRunningTorpedoes, updateWeapons } from './TorpedoSystem.js'
 import { updateEscorts } from './EscortAI.js'
+import { hasShellsInFlight, updateDeckGun } from './DeckGun.js'
 
 const MAX_REAL_DT = 0.1 // s – größere Lücken (Tab im Hintergrund) werden gekappt
 const MAX_SUBSTEP = 5 // s Simulationszeit pro Teilschritt
@@ -48,7 +49,7 @@ export class GameLoop {
     const store = this.store
     let remaining = simSeconds
     while (remaining > 0 && !store.campaign.gameOver) {
-      const fine = hasRunningTorpedoes(store) || store.director.combat
+      const fine = hasRunningTorpedoes(store) || hasShellsInFlight(store) || store.director.combat
       const dt = Math.min(fine ? TORPEDO_SUBSTEP : MAX_SUBSTEP, remaining)
       remaining -= dt
       store.campaign.worldTimeMs += dt * 1000
@@ -56,6 +57,7 @@ export class GameLoop {
       updateDirector(store, dt)
       updateShips(store, dt)
       updateWeapons(store, dt)
+      updateDeckGun(store)
       store.director.combat = updateEscorts(store, dt)
       this.sensorAccumulator += dt
       if (this.sensorAccumulator >= SENSOR_INTERVAL) {

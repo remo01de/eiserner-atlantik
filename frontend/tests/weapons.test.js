@@ -6,6 +6,7 @@ import { movePosition, distanceNm } from '../src/utils/geo.js'
 import { findTargetAtBearing } from '../src/engine/optics.js'
 import { tdcAutoFill, tdcTargetEstimate } from '../src/engine/TorpedoSystem.js'
 import { shipPose } from '../src/engine/shipPositions.js'
+import { applyShellHit } from '../src/engine/DamageSystem.js'
 
 /** Einzelfahrer 2 000 m östlich, Kurs Nord – Boot liegt gestoppt mit Kurs Ost. */
 function setupTarget(store, loop, { type = 'Kleiner Frachter', brt = 3000, rangeM = 2000 } = {}) {
@@ -91,6 +92,18 @@ describe('Waffensystem', () => {
     expect(store.fireTorpedo().ok).toBe(true)
     loop.advance(200)
     expect(store.logbook.some((l) => l.text.startsWith('Treffer!'))).toBe(true)
+  })
+
+  it('leicht beschädigtes, gestopptes Schiff nimmt keine Fahrt auf (Regression)', () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0.5)
+    const e = setupTarget(store, loop, { type: 'Stückgutfrachter', brt: 6000 })
+    e.speed = 0.01
+    const ship = e.ships[0]
+    applyShellHit(store, e, ship, shipPose(e, ship)) // leichter Schaden (< 0,8): Grenze 3 kn
+    ship.speed = 0.5 // Schiff lag (fast) gestoppt
+    loop.advance(600)
+    expect(ship.state).toBe('damaged')
+    expect(ship.speed).toBeLessThanOrEqual(0.5)
   })
 
   it('Rohr wird aus der Reserve nachgeladen', () => {

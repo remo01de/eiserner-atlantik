@@ -27,8 +27,14 @@ function textures() {
 }
 
 class Explosion {
-  /** water: 0…1 → reine Wassersäule (Wasserbombe, Granate) mit dieser Stärke */
-  constructor(scene, lat, lon, big, dud, water = 0) {
+  /**
+   * water: 0…1 → reine Wassersäule (Wasserbombe, Granate) mit dieser Stärke
+   * kind: 'muzzle' (Mündungsfeuer) | 'shell' (Granattreffer) | undefined (Torpedo)
+   */
+  constructor(scene, lat, lon, big, dud, water = 0, kind) {
+    const muzzle = kind === 'muzzle'
+    const shell = kind === 'shell'
+    this.muzzle = muzzle
     const tex = textures()
     this.lat = lat
     this.lon = lon
@@ -37,11 +43,11 @@ class Explosion {
     scene.add(this.group)
 
     // Wassersäule
-    const n = water ? Math.round(80 + 300 * water) : dud ? 60 : big ? 360 : 240
+    const n = muzzle ? 0 : shell ? 50 : water ? Math.round(80 + 300 * water) : dud ? 60 : big ? 360 : 240
     this.n = n
     this.pos = new Float32Array(n * 3)
     this.vel = new Float32Array(n * 3)
-    const power = water ? 10 + 32 * water : dud ? 6 : big ? 45 : 36
+    const power = shell ? 9 : water ? 10 + 32 * water : dud ? 6 : big ? 45 : 36
     for (let i = 0; i < n; i++) {
       const a = Math.random() * Math.PI * 2
       const spread = Math.random() * (water ? 3 + 9 * water : dud ? 2 : 7)
@@ -58,21 +64,30 @@ class Explosion {
     if (!dud && !water) {
       this.fireMat = new THREE.SpriteMaterial({ map: tex.fire, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true })
       this.fire = new THREE.Sprite(this.fireMat)
-      this.fire.position.y = 8
+      this.fire.position.y = muzzle ? 2.8 : 8 // Mündung etwa auf Visierhöhe
       this.group.add(this.fire)
-      this.light = new THREE.PointLight(0xffa040, 0, 900, 1.6)
-      this.light.position.y = 15
+      this.light = new THREE.PointLight(0xffa040, 0, muzzle ? 300 : 900, 1.6)
+      this.light.position.y = muzzle ? 1 : 15
       this.group.add(this.light)
+      this.fireSize = muzzle ? 6 : shell ? 24 : big ? 90 : 55
+      this.fireLife = muzzle ? 0.25 : shell ? 0.8 : big ? 3 : 1.6
+      this.lightPeak = muzzle ? 8000 : shell ? 20000 : big ? 90000 : 50000
+      this.smokeBase = muzzle ? 2.5 : 10
+      this.smokeLife = muzzle ? 3 : 38 // Pulverdampf verweht in Sekunden
+      this.smokePeak = muzzle ? 0.45 : 0.8
+      this.smokeScale = muzzle ? 4 : 18
       this.smoke = []
-      for (let i = 0; i < (big ? 18 : 10); i++) {
+      for (let i = 0; i < (muzzle ? 4 : shell ? 5 : big ? 18 : 10); i++) {
         const m = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex.smoke, depthWrite: false, transparent: true, opacity: 0 }))
-        m.userData = { delay: 0.6 + i * 0.35, rise: 3 + Math.random() * 3, drift: (Math.random() - 0.5) * 3 }
+        m.userData = muzzle
+          ? { delay: 0.05 + i * 0.08, rise: 0.6 + Math.random() * 0.5, drift: (Math.random() - 0.5) * 2 }
+          : { delay: 0.6 + i * 0.35, rise: 3 + Math.random() * 3, drift: (Math.random() - 0.5) * 3 }
         this.group.add(m)
         this.smoke.push(m)
       }
       this.big = big
     }
-    this.life = water ? 9 : dud ? 4 : 45
+    this.life = muzzle ? 7 : shell ? 18 : water ? 9 : dud ? 4 : 45
   }
 
   update(dt) {
@@ -90,17 +105,17 @@ class Explosion {
     this.sprayMat.opacity = Math.max(0, 0.95 - Math.max(0, t - 2.5) * 0.4)
     if (this.fire) {
       const k = Math.min(1, t / 0.25)
-      const s = (this.big ? 90 : 55) * k
+      const s = this.fireSize * k
       this.fire.scale.set(s, s, 1)
-      this.fireMat.opacity = Math.max(0, 1 - t / (this.big ? 3 : 1.6))
-      this.light.intensity = Math.max(0, 1 - t / 1.2) * (this.big ? 90000 : 50000)
+      this.fireMat.opacity = Math.max(0, 1 - t / this.fireLife)
+      this.light.intensity = Math.max(0, 1 - t / Math.min(1.2, this.fireLife)) * this.lightPeak
       for (const m of this.smoke) {
         const st = t - m.userData.delay
         if (st < 0) continue
-        m.position.set(m.userData.drift * st, 10 + st * m.userData.rise, 0)
-        const sc = 18 + st * 2.2
+        m.position.set(m.userData.drift * st, this.smokeBase + st * m.userData.rise, 0)
+        const sc = this.smokeScale + st * 2.2
         m.scale.set(sc, sc, 1)
-        m.material.opacity = Math.min(0.8, st * 0.6) * Math.max(0, 1 - st / 38)
+        m.material.opacity = Math.min(this.smokePeak, st * (this.muzzle ? 3 : 0.6)) * Math.max(0, 1 - st / this.smokeLife)
       }
     }
     return t < this.life
@@ -236,8 +251,8 @@ export class EffectsManager {
     this.items = []
   }
 
-  explosion(lat, lon, { big = false, dud = false, water = 0 } = {}) {
-    this.items.push(new Explosion(this.scene, lat, lon, big, dud, water))
+  explosion(lat, lon, { big = false, dud = false, water = 0, kind } = {}) {
+    this.items.push(new Explosion(this.scene, lat, lon, big, dud, water, kind))
   }
 
   /** @param {(lat:number, lon:number) => {x:number,z:number}} toLocal */

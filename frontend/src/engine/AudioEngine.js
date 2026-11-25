@@ -303,6 +303,22 @@ export class AudioEngine {
     this._noiseBurst(t + 1.1, hit ? 1.4 : 0.7, { freq: hit ? 900 : 1800, gain: hit ? 0.7 : 0.25, type: hit ? 'lowpass' : 'highpass', attack: 0.003 })
   }
 
+  /** Eigenes Deckgeschütz: harter Knall mit Druckwelle. */
+  deckGunFire() {
+    if (!this.ctx) return
+    const t = this.ctx.currentTime + 0.01
+    this._noiseBurst(t, 0.9, { freq: 1400, gain: 0.9, attack: 0.002 })
+    this._noiseBurst(t, 1.8, { freq: 180, gain: 0.6, attack: 0.004 })
+  }
+
+  /** Aufschlag der eigenen Granate – Schall läuft mit ~340 m/s zurück. */
+  shellImpact(distanceMeters, hit) {
+    if (!this.ctx) return
+    const t = this.ctx.currentTime + Math.min(20, distanceMeters / 340)
+    const loud = Math.max(0.05, Math.min(0.6, 600 / Math.max(300, distanceMeters)))
+    this._noiseBurst(t, hit ? 1.6 : 0.8, { freq: hit ? 300 : 900, gain: loud * (hit ? 1 : 0.4), attack: 0.004 })
+  }
+
   /** Morsezeichen beim Funkspruch-Eingang. */
   morse() {
     if (!this.ctx) return

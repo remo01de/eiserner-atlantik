@@ -11,11 +11,13 @@ const depthText = computed(() => {
   return d === t ? `${d} m` : `${d} → ${t} m`
 })
 
+const gunActive = computed(() => store.ui.station === 'bridge' && store.optics.gunMode)
+
 const commands = [
   { key: 'T', label: 'Alarmtauchen', sub: '40 m', action: () => store.alarmDive(), danger: true },
   { key: 'P', label: 'Sehrohrtiefe', sub: '12 m', action: () => store.periscopeDepth() },
   { key: 'S', label: 'Auftauchen', sub: '0 m', action: () => store.surface() },
-  { key: '␣', label: 'Torpedo los', sub: 'Rohr ' + 1, action: () => store.fireTorpedo(), fire: true },
+  { key: '␣', label: 'Torpedo los', sub: 'Rohr ' + 1, action: () => (gunActive.value ? store.fireDeckGun() : store.fireTorpedo()), fire: true },
 ]
 </script>
 
@@ -50,8 +52,8 @@ const commands = [
       >
         <span class="key">{{ c.key }}</span>
         <span class="cmd-text">
-          <span class="cmd-label">{{ c.label }}</span>
-          <span class="cmd-sub">{{ c.fire ? 'Rohr ' + store.uboat.tdc.selectedTube : c.sub }}</span>
+          <span class="cmd-label">{{ c.fire && gunActive ? 'Geschütz Feuer' : c.label }}</span>
+          <span class="cmd-sub">{{ c.fire ? (gunActive ? store.uboat.deckGun.ammo + ' Schuss' : 'Rohr ' + store.uboat.tdc.selectedTube) : c.sub }}</span>
         </span>
       </button>
     </div>

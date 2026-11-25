@@ -60,6 +60,11 @@ function barClass(v) {
         <span class="reserve mono">{{ torpedoes }} + {{ u.reserveTorpedoes }} Reserve</span>
       </div>
     </div>
+    <div v-if="u.deckGun" class="gun-row">
+      <span class="label">8,8 cm</span>
+      <span class="mono">{{ u.deckGun.ammo }} Schuss</span>
+      <span class="mono" :class="u.deckGun.manned ? 'text-green' : 'text-muted'">{{ u.deckGun.manned ? 'besetzt' : u.deckGun.manningUntilMs ? 'wird besetzt' : 'unbesetzt' }}</span>
+    </div>
   </div>
 </template>
 
@@ -74,6 +79,8 @@ function barClass(v) {
 .bar > div.crit { background: var(--red); }
 .hint { font-size: 10px; color: var(--muted); margin-top: 3px; }
 .flood .label { color: var(--red); }
+.gun-row { display: flex; gap: 10px; align-items: baseline; font-size: 11px; }
+.text-green { color: var(--green); }
 .tube-row { display: flex; gap: 4px; align-items: center; margin-top: 4px; }
 .tube {
   font-family: var(--font-label);

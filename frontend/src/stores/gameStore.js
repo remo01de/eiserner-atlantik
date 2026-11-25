@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import { gridLabel } from '../utils/marineGrid.js'
 import { DEPTH, ordersFor, orderKnots, translateOrder } from '../engine/uboatSpecs.js'
 import { fireTorpedo, floodTube } from '../engine/TorpedoSystem.js'
+import { diveDelayForGun, fireDeckGun, freshDeckGun, GUN, manGun, unmanGun } from '../engine/DeckGun.js'
 import { PORTS } from '../data/ports.js'
 import { distanceNm } from '../utils/geo.js'
 import { api } from '../services/api.js'
@@ -63,6 +64,8 @@ export const useGameStore = defineStore('game', {
       // status: loaded (nicht bewässert) | flooding | ready | empty | reloading
       tubes: freshTubes(),
       reserveTorpedoes: 9,
+      deckGun: freshDeckGun(), // 8,8 cm SK C/35
+      diveDelayUntilMs: null, // Tauchen wartet, bis die Geschützbedienung eingestiegen ist
       tdc: {
         selectedTube: 1,
         targetBearing: 0,
@@ -92,6 +95,8 @@ export const useGameStore = defineStore('game', {
       stadimeter: false,
       stadimeterAngle: 0.5, // gemessene Winkelhöhe (°)
       stadimeterMast: 30, // angenommene Masthöhe (m)
+      gunMode: false, // F2 zeigt das Geschützvisier statt der Brücke
+      gunYaw: 0,
     },
     environment: {
       sunElevation: 0,
@@ -193,6 +198,10 @@ export const useGameStore = defineStore('game', {
     orderDepth(meters, mode = 'normal') {
       const depth = Math.max(0, Math.min(DEPTH.max, meters))
       if (depth > DEPTH.periscopeMax) this.uboat.periscopeRaised = false
+      if (depth > 0) {
+        const delay = diveDelayForGun(this)
+        if (delay) this.uboat.diveDelayUntilMs = this.campaign.worldTimeMs + delay
+      }
       this.uboat.targetDepthMeters = depth
       this.uboat.diveMode = depth === 0 ? 'surface' : mode
       this.syncTelegraph()
@@ -234,6 +243,18 @@ export const useGameStore = defineStore('game', {
     selectTube(id) {
       this.uboat.tdc.selectedTube = id
     },
+    manDeckGun() {
+      return manGun(this)
+    },
+    unmanDeckGun() {
+      unmanGun(this, 'Geschützbedienung einsteigen.')
+    },
+    fireDeckGun() {
+      return fireDeckGun(this)
+    },
+    setGunRange(meters) {
+      this.uboat.deckGun.rangeSetting = Math.round(Math.min(GUN.maxRange, Math.max(GUN.minRange, meters)) / 25) * 25
+    },
     setTubeDepth(id, depth) {
       const t = this.uboat.tubes.find((x) => x.id === id)
       if (t) t.depth = Math.max(2, Math.min(10, Math.round(depth)))
@@ -273,6 +294,7 @@ export const useGameStore = defineStore('game', {
       this.$patch(state)
       // Ältere Spielstände (vor M3) ohne Rohrstatus nachrüsten
       for (const t of this.uboat.tubes) if (!t.status) t.status = t.loaded ? 'loaded' : 'empty'
+      this.uboat.deckGun ??= freshDeckGun()
       this.ui.audioEnabled = audioEnabled
       this.ui.backend = backend
       this.campaign.timeScale = 1
@@ -364,6 +386,7 @@ export const useGameStore = defineStore('game', {
         speedKnots: 0, targetSpeedKnots: 0, telegraph: 'stop', depthMeters: 0, targetDepthMeters: 0,
         periscopeRaised: false, dieselPercent: 100, batteryPercent: 100, hullIntegrity: 100, floodingRate: 0,
         waypoints: [], track: [], lastTrackMs: Number.MIN_SAFE_INTEGER, tubes: freshTubes(), reserveTorpedoes: 9,
+        deckGun: freshDeckGun(), diveDelayUntilMs: null,
       })
       u.tdc.hasData = false
       u.tdc.solution = null

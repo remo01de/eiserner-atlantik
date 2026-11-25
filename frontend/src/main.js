@@ -36,6 +36,8 @@ on('asdicPing', (p) => {
 on('depthCharge', (p) => audio.depthCharge(p.distance))
 on('shellSplash', () => audio.shell(false))
 on('shellHit', () => audio.shell(true))
+on('deckGunFire', () => audio.deckGunFire())
+on('shellImpact', (p) => audio.shellImpact(dist(p), p.hit))
 
 app
   .use(Quasar, {

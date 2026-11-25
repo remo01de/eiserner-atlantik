@@ -124,6 +124,9 @@ function updateDepth(store, dt) {
   // Tiefenruder halten das Boot nur mit Fahrt; Wassereinbruch macht es schwer.
   // Anblasen (Soll 0 m) wirkt immer.
   const blowing = u.targetDepthMeters === 0
+  // Mit Geschützbedienung an Deck wird erst nach deren Einsteigen geflutet
+  const holdDive = u.diveDelayUntilMs != null && store.campaign.worldTimeMs < u.diveDelayUntilMs
+  if (u.diveDelayUntilMs != null && !holdDive) u.diveDelayUntilMs = null
   const lift = DIVE_RATE.surface * Math.min(1, Math.max(0.25, Math.abs(u.speedKnots) / 4))
   const sink = !blowing && u.depthMeters > DEPTH.surfaceMax ? u.floodingRate * FLOOD_SINK_PER_T : 0
   if (diff < -0.01) {
@@ -131,10 +134,10 @@ function updateDepth(store, dt) {
     if (up > 0) u.depthMeters -= Math.min(-diff, up * dt)
     else u.depthMeters += -up * dt
   } else {
-    if (diff > 0.01) {
+    if (diff > 0.01 && !holdDive) {
       const rate = u.diveMode === 'alarm' ? DIVE_RATE.alarm : DIVE_RATE.normal
       u.depthMeters += Math.min(diff, rate * dt)
-    } else {
+    } else if (diff <= 0.01) {
       u.depthMeters = u.targetDepthMeters
     }
     if (sink > lift) u.depthMeters += (sink - lift) * dt

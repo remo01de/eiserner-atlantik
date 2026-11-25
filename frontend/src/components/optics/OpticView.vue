@@ -8,6 +8,7 @@ import { stadimeterRange } from '../../utils/ballistics.js'
 import { normalize180, normalize360 } from '../../utils/geo.js'
 import { formatCourse } from '../../utils/format.js'
 import { DEPTH } from '../../engine/uboatSpecs.js'
+import { estimateRange, GUN } from '../../engine/DeckGun.js'
 
 const props = defineProps({
   /** 'bridge' | 'periscope' | 'auto' (TVhRe: Sehrohr getaucht, UZO aufgetaucht) */
@@ -26,11 +27,18 @@ const optic = computed(() => {
   return store.uboat.depthMeters <= DEPTH.surfaceMax ? 'bridge' : 'periscope'
 })
 const uzo = computed(() => props.mode === 'auto' && optic.value === 'bridge')
-const available = computed(() => activeOptic(store) === optic.value)
-const yawKey = computed(() => (optic.value === 'periscope' ? 'periscopeYaw' : 'bridgeYaw'))
+const available = computed(() =>
+  optic.value === 'gun'
+    ? store.uboat.depthMeters <= DEPTH.surfaceMax && !!store.uboat.deckGun?.manned
+    : activeOptic(store) === optic.value,
+)
+/** Sehrohr und Geschützvisier haben ein rundes Okular. */
+const circular = computed(() => optic.value === 'periscope' || optic.value === 'gun')
+const yawKey = computed(() => ({ periscope: 'periscopeYaw', gun: 'gunYaw' })[optic.value] ?? 'bridgeYaw')
 const yaw = computed(() => store.optics[yawKey.value])
 const binocular = computed(() => optic.value === 'bridge' && (store.optics.binoculars || uzo.value))
 const fov = computed(() => {
+  if (optic.value === 'gun') return GUN.sightFov
   if (uzo.value) return 7.5
   return opticFov(store, optic.value)
 })
@@ -40,11 +48,11 @@ const trueBearing = computed(() => normalize360(store.uboat.heading + yaw.value)
 const cx = computed(() => size.value.w / 2)
 const cy = computed(() => size.value.h / 2)
 const radius = computed(() => {
-  if (optic.value === 'periscope') return Math.min(size.value.w, size.value.h) * 0.46
+  if (circular.value) return Math.min(size.value.w, size.value.h) * 0.46
   return Math.min(size.value.h * 0.44, size.value.w * 0.27)
 })
 const span = computed(() => {
-  if (optic.value === 'periscope') return radius.value * 2
+  if (circular.value) return radius.value * 2
   if (binocular.value) return radius.value * 3.2
   return size.value.w
 })
@@ -60,8 +68,8 @@ function getView() {
     pitch: optic.value === 'bridge' ? pitch.value : 0,
     fov: fov.value,
     span: span.value,
-    height: optic.value === 'bridge' ? 5.6 : headHeight.value,
-    bob: optic.value === 'bridge',
+    height: optic.value === 'bridge' ? 5.6 : optic.value === 'gun' ? GUN.height : headHeight.value,
+    bob: optic.value === 'bridge' || optic.value === 'gun',
     visibilityMeters: Math.max(600, store.environment.ownVisualRangeNm * 1852 * 1.3),
     stadimeterAngle: optic.value === 'periscope' && store.optics.stadimeter ? store.optics.stadimeterAngle : 0,
   }
@@ -109,12 +117,40 @@ const tapeTicks = computed(() => {
   }
   return ticks
 })
-const tapeY = computed(() => (optic.value === 'periscope' ? cy.value - radius.value + 26 : binocular.value ? cy.value - radius.value - 4 : 34))
+const tapeY = computed(() => (circular.value ? cy.value - radius.value + 26 : binocular.value ? cy.value - radius.value - 4 : 34))
 const tapeClip = computed(() => {
-  if (optic.value === 'periscope') return { x: cx.value - radius.value * 0.8, w: radius.value * 1.6 }
+  if (circular.value) return { x: cx.value - radius.value * 0.8, w: radius.value * 1.6 }
   if (binocular.value) return { x: cx.value - span.value / 2, w: span.value }
   return { x: 0, w: size.value.w }
 })
+
+// Geschütz
+const gunState = computed(() => store.uboat.deckGun)
+const aftBlocked = computed(() => optic.value === 'gun' && Math.abs(normalize180(yaw.value)) > 180 - GUN.blockedAftArc)
+const gunReady = computed(() => {
+  const g = gunState.value
+  return !!g?.manned && g.ammo > 0 && store.campaign.worldTimeMs >= g.nextShotMs && !aftBlocked.value
+})
+const gunStatus = computed(() => {
+  const g = gunState.value
+  if (!g?.manned) return 'nicht besetzt'
+  if (g.ammo <= 0) return 'keine Munition'
+  if (aftBlocked.value) return 'Turm im Schussfeld'
+  if (store.campaign.worldTimeMs < g.nextShotMs) return 'lädt …'
+  return 'Feuer!'
+})
+const manningLeft = computed(() => {
+  const g = gunState.value
+  return g?.manningUntilMs ? Math.max(0, Math.ceil((g.manningUntilMs - store.campaign.worldTimeMs) / 1000)) : null
+})
+function adjustRange(d) {
+  store.setGunRange(gunState.value.rangeSetting + d)
+}
+function estimate() {
+  if (!target.value) return
+  store.setGunRange(estimateRange(target.value))
+  store.addLog(`Entfernung geschätzt: ${gunState.value.rangeSetting.toLocaleString('de-DE')} m.`)
+}
 
 // Fadenkreuz-Teilung (Strichplatte, 1 Strich = 1/16 der halben Okularbreite)
 const milTicks = computed(() => Array.from({ length: 9 }, (_, i) => (i - 4) * (radius.value / 8)))
@@ -139,6 +175,10 @@ function onPointerUp() {
   drag = null
 }
 function onWheel(ev) {
+  if (optic.value === 'gun') {
+    adjustRange(-Math.sign(ev.deltaY) * (ev.shiftKey ? 200 : 50))
+    return
+  }
   if (optic.value === 'periscope' && store.optics.stadimeter) {
     stadiSlider.value = Math.min(1, Math.max(0, stadiSlider.value - ev.deltaY * 0.0006))
   }
@@ -153,7 +193,7 @@ function toggleZoom() {
 }
 
 function sendToTdc() {
-  if (!available.value) return
+  if (!available.value || optic.value === 'gun') return
   const useStadi = optic.value === 'periscope' && store.optics.stadimeter
   // Ohne Stadimeter bleibt die am Rechner eingestellte Entfernung erhalten
   tdcTakeOptics(store, trueBearing.value, useStadi ? stadiRange.value : undefined)
@@ -172,13 +212,16 @@ function onKey(ev) {
   switch (ev.key) {
     case 'ArrowLeft': turn(-0.5 * fast * (fov.value / 10)); ev.preventDefault(); break
     case 'ArrowRight': turn(0.5 * fast * (fov.value / 10)); ev.preventDefault(); break
-    case 'ArrowUp': if (optic.value === 'bridge') pitch.value = Math.min(25, pitch.value + 1); ev.preventDefault(); break
-    case 'ArrowDown': if (optic.value === 'bridge') pitch.value = Math.max(-20, pitch.value - 1); ev.preventDefault(); break
+    case 'ArrowUp': if (optic.value === 'gun') { adjustRange(ev.shiftKey ? 200 : 50); ev.preventDefault(); break }
+      if (optic.value === 'bridge') pitch.value = Math.min(25, pitch.value + 1); ev.preventDefault(); break
+    case 'ArrowDown': if (optic.value === 'gun') { adjustRange(ev.shiftKey ? -200 : -50); ev.preventDefault(); break }
+      if (optic.value === 'bridge') pitch.value = Math.max(-20, pitch.value - 1); ev.preventDefault(); break
     case 'b': case 'B': if (optic.value === 'bridge') toggleZoom(); break
     case 'z': case 'Z': toggleZoom(); break
     case 'r': case 'R': if (optic.value === 'periscope') store.optics.stadimeter = !store.optics.stadimeter; break
-    case 'Enter': sendToTdc(); break
-    case 'a': case 'A': autoFill(); break
+    case 'Enter': if (optic.value !== 'gun') sendToTdc(); break
+    case 'a': case 'A': if (optic.value !== 'gun') autoFill(); break
+    case 'e': case 'E': if (optic.value === 'gun') estimate(); break
     case 'Home': store.optics[yawKey.value] = 0; break
     default: return
   }
@@ -198,6 +241,14 @@ onBeforeUnmount(() => {
 })
 
 const unavailableText = computed(() => {
+  if (optic.value === 'gun') {
+    if (store.uboat.depthMeters > DEPTH.surfaceMax) return { title: 'Boot getaucht', text: 'Das Deckgeschütz ist nur aufgetaucht bedienbar.' }
+    if (manningLeft.value != null) return { title: 'Bedienung geht an Deck', text: `Munition wird gemannt – klar in ${manningLeft.value} s.` }
+    return {
+      title: 'Geschütz nicht besetzt',
+      text: `8,8 cm SK C/35 · ${gunState.value?.ammo ?? 0} Schuss. Bis ${GUN.maxWaveHeight} m Seegang bedienbar. Vorsicht: Mündungsfeuer und Knall verraten das Boot.`,
+    }
+  }
   if (optic.value === 'bridge') return { title: 'Brücke geräumt', text: 'Das Boot ist getaucht. Die Brückenwache ist eingestiegen.' }
   if (store.uboat.depthMeters > DEPTH.periscopeMax) {
     return { title: 'Sehrohr unter Wasser', text: `Boot steht auf ${Math.round(store.uboat.depthMeters)} m. Für das Angriffssehrohr auf 9–14 m gehen.` }
@@ -225,7 +276,7 @@ const unavailableText = computed(() => {
         <defs>
           <mask id="eyepiece">
             <rect x="0" y="0" :width="size.w" :height="size.h" fill="white" />
-            <circle v-if="optic === 'periscope'" :cx="cx" :cy="cy" :r="radius" fill="black" />
+            <circle v-if="circular" :cx="cx" :cy="cy" :r="radius" fill="black" />
             <template v-else-if="binocular">
               <circle :cx="cx - radius * 0.6" :cy="cy" :r="radius" fill="black" />
               <circle :cx="cx + radius * 0.6" :cy="cy" :r="radius" fill="black" />
@@ -239,9 +290,9 @@ const unavailableText = computed(() => {
         </defs>
 
         <!-- Okularmaske -->
-        <rect v-if="optic === 'periscope' || binocular" x="0" y="0" :width="size.w" :height="size.h" fill="#020405" mask="url(#eyepiece)" />
-        <circle v-if="optic === 'periscope'" :cx="cx" :cy="cy" :r="radius" fill="url(#vignette)" />
-        <circle v-if="optic === 'periscope'" :cx="cx" :cy="cy" :r="radius" fill="none" stroke="#1b2228" stroke-width="3" />
+        <rect v-if="circular || binocular" x="0" y="0" :width="size.w" :height="size.h" fill="#020405" mask="url(#eyepiece)" />
+        <circle v-if="circular" :cx="cx" :cy="cy" :r="radius" fill="url(#vignette)" />
+        <circle v-if="circular" :cx="cx" :cy="cy" :r="radius" fill="none" stroke="#1b2228" stroke-width="3" />
 
 
         <!-- Gradskala -->
@@ -255,7 +306,16 @@ const unavailableText = computed(() => {
         </g>
 
         <!-- Fadenkreuz -->
-        <g v-if="optic === 'periscope'" class="reticle">
+        <!-- Geschützvisier: Fadenkreuz mit Vorhaltmarken -->
+        <g v-if="optic === 'gun'" class="reticle gun">
+          <line :x1="cx - radius" :y1="cy" :x2="cx - 10" :y2="cy" stroke-width="1.5" />
+          <line :x1="cx + 10" :y1="cy" :x2="cx + radius" :y2="cy" stroke-width="1.5" />
+          <line :x1="cx" :y1="cy + 10" :x2="cx" :y2="cy + radius" stroke-width="1.5" />
+          <line :x1="cx" :y1="cy - radius + 40" :x2="cx" :y2="cy - 10" stroke-width="1" />
+          <polygon v-for="(o, i) in [-2, -1, 1, 2]" :key="'g' + i"
+            :points="`${cx + o * radius * 0.18},${cy - 4} ${cx + o * radius * 0.18 - 5},${cy - 14} ${cx + o * radius * 0.18 + 5},${cy - 14}`" />
+        </g>
+        <g v-else-if="optic === 'periscope'" class="reticle">
           <line :x1="cx - radius" :y1="cy" :x2="cx - 18" :y2="cy" stroke-width="2.2" />
           <line :x1="cx + 18" :y1="cy" :x2="cx + radius" :y2="cy" stroke-width="2.2" />
           <line :x1="cx" :y1="cy + 18" :x2="cx" :y2="cy + radius" stroke-width="2.2" />
@@ -277,7 +337,7 @@ const unavailableText = computed(() => {
 
       <!-- Kopfzeile -->
       <div class="readout top-left">
-        <div class="label">{{ uzo ? 'UZO · Überwasserzieloptik' : optic === 'periscope' ? 'Angriffssehrohr' : binocular ? 'Brücke · Fernglas 8x' : 'Brücke' }}</div>
+        <div class="label">{{ uzo ? 'UZO · Überwasserzieloptik' : optic === 'gun' ? '8,8-cm-Geschütz · Visier' : optic === 'periscope' ? 'Angriffssehrohr' : binocular ? 'Brücke · Fernglas 8x' : 'Brücke' }}</div>
         <div class="mono big">{{ formatCourse(trueBearing) }} <small>rw</small></div>
         <div class="mono small">{{ relativeText }}</div>
       </div>
@@ -292,7 +352,24 @@ const unavailableText = computed(() => {
 
       <!-- Bedienelemente -->
       <div class="controls" :class="{ compact }">
-        <template v-if="optic === 'periscope'">
+        <template v-if="optic === 'gun'">
+          <div class="label">Visier · Entfernung</div>
+          <div class="mono range">{{ gunState.rangeSetting.toLocaleString('de-DE') }} m</div>
+          <q-slider
+            :model-value="gunState.rangeSetting" :min="GUN.minRange" :max="GUN.maxRange" :step="25" color="amber" dense
+            @update:model-value="(v) => store.setGunRange(v)"
+          />
+          <div class="seg">
+            <button @click="adjustRange(-100)">− 100 m</button>
+            <button @click="adjustRange(100)">+ 100 m</button>
+          </div>
+          <button class="wide" :disabled="!target" @click="estimate">Entfernung schätzen (E)</button>
+          <button class="wide fire" :class="{ ready: gunReady }" :disabled="!gunReady" @click="store.fireDeckGun()">{{ gunStatus }} ␣</button>
+          <div class="mono small">Munition {{ gunState.ammo }} / {{ GUN.rounds }}</div>
+          <button class="wide" @click="store.unmanDeckGun()">Bedienung einsteigen</button>
+          <div class="hint">↑↓ / Rad: Visier · ←→ drehen · E schätzen · Leertaste Feuer · G Brücke</div>
+        </template>
+        <template v-else-if="optic === 'periscope'">
           <div class="label">Vergrößerung</div>
           <div class="seg">
             <button :class="{ on: store.optics.periscopeZoom === 'low' }" @click="store.optics.periscopeZoom = 'low'">1,5x</button>
@@ -317,19 +394,28 @@ const unavailableText = computed(() => {
         <template v-else-if="!uzo">
           <button class="wide" :class="{ on: store.optics.binoculars }" @click="toggleZoom">Fernglas (B)</button>
         </template>
+        <template v-if="optic !== 'gun'">
         <button class="wide accent" title="Enter" @click="sendToTdc">{{ optic === 'periscope' && store.optics.stadimeter ? 'Peilung + Entf.' : 'Peilung' }} → TVhRe ⏎</button>
         <button class="wide" :disabled="!target" @click="autoFill">Zieldaten automatisch (A)</button>
         <div class="hint">Ziehen / ←→ drehen{{ optic === 'periscope' ? ' · Z Zoom · Rad: Stadimeter' : ' · ↑↓ neigen' }} · Pos1: voraus</div>
+        </template>
       </div>
     </template>
 
     <div v-else class="unavailable">
       <div class="panel card">
-        <div class="label">{{ optic === 'bridge' ? 'F2 · Brücke' : 'F3 · Angriffssehrohr' }}</div>
+        <div class="label">{{ optic === 'gun' ? 'F2 · Deckgeschütz' : optic === 'bridge' ? 'F2 · Brücke' : 'F3 · Angriffssehrohr' }}</div>
         <h3>{{ unavailableText.title }}</h3>
         <p class="text-muted">{{ unavailableText.text }}</p>
         <div class="row-actions">
-          <q-btn v-if="optic === 'bridge'" outline color="cyan-4" label="Auftauchen (S)" @click="store.surface()" />
+          <template v-if="optic === 'gun'">
+            <q-btn
+              v-if="store.uboat.depthMeters <= DEPTH.surfaceMax && manningLeft == null"
+              unelevated color="amber-8" text-color="black" label="Geschützbedienung an Deck (45 s)" @click="store.manDeckGun()"
+            />
+            <q-btn v-else-if="store.uboat.depthMeters > DEPTH.surfaceMax" outline color="cyan-4" label="Auftauchen (S)" @click="store.surface()" />
+          </template>
+          <q-btn v-else-if="optic === 'bridge'" outline color="cyan-4" label="Auftauchen (S)" @click="store.surface()" />
           <template v-else>
             <q-btn v-if="Math.abs(store.uboat.targetDepthMeters - 12) > 0.5" outline color="cyan-4" label="Sehrohrtiefe (P)" @click="store.periscopeDepth()" />
             <q-btn
@@ -384,6 +470,9 @@ const unavailableText = computed(() => {
 .controls button.accent { background: #3b2a0a; border-color: var(--amber-dim); color: var(--amber); }
 .controls button:disabled { opacity: 0.4; cursor: default; }
 .controls .wide { width: 100%; }
+.controls button.fire { height: 38px; font-size: 14px; background: #2a1416; color: #6b4a4c; border-color: #2a1416; }
+.controls button.fire.ready { background: radial-gradient(ellipse at 50% 30%, #c0262d, #7a1216); color: #fff; border-color: #3d0a0c; }
+.gun polygon { fill: #0b0b0b; fill-opacity: 0.85; }
 .range { font-size: 20px; color: var(--amber); }
 .hint { font-size: 10px; color: var(--muted); line-height: 1.4; }
 .unavailable { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; background: var(--bg-deep); cursor: default; }

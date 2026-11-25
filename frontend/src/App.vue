@@ -129,7 +129,11 @@ function onKey(ev) {
     case 't': store.alarmDive(); break
     case 'p': store.periscopeDepth(); break
     case 's': store.surface(); break
-    case ' ': ev.preventDefault(); store.fireTorpedo(); break
+    case ' ':
+      ev.preventDefault()
+      if (store.ui.station === 'bridge' && store.optics.gunMode) store.fireDeckGun()
+      else store.fireTorpedo()
+      break
     default: return
   }
 }

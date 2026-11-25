@@ -1,5 +1,5 @@
 // Trefferwirkung, Nachzügler, Untergang und Erfolgsmeldung.
-import { movePosition } from '../utils/geo.js'
+import { angleDiff, bearingDeg, movePosition } from '../utils/geo.js'
 import { gridLabel } from '../utils/marineGrid.js'
 import { sinkThreshold, isEscortType } from '../data/ships.js'
 import { emit } from './events.js'
@@ -49,14 +49,54 @@ export function applyTorpedoHit(store, entity, ship, pose, torpedo) {
     store.addLog(`Treffer! ${name} beschädigt, fällt zurück.`, 'contact')
   }
 
-  // Geleitzug reagiert: Notkurs und mehr Fahrt
-  if (entity.kind === 'convoy' && !entity.alerted) {
-    entity.alerted = true
-    entity.speed = Math.round((entity.speed + 1.5) * 2) / 2
+  alertEntity(store, entity)
+  return ship.state
+}
+
+/** Angegriffene Einheit reagiert: Geleitzug zackt weg, Einzelfahrer läuft vom Boot ab. */
+function alertEntity(store, entity) {
+  if (entity.alerted) return
+  entity.alerted = true
+  entity.speed = Math.round((entity.speed + 1.5) * 2) / 2
+  entity.nextZigzagMs = store.campaign.worldTimeMs + rand(20, 40) * MIN
+  if (entity.kind === 'convoy') {
     entity.zigzagOffset = Math.random() < 0.5 ? -40 : 40
-    entity.nextZigzagMs = store.campaign.worldTimeMs + rand(20, 40) * MIN
     store.addLog(`${entity.name} zackt weg und läuft mehr Fahrt.`, 'warn')
+  } else {
+    // möglichst direkt vom Boot weg
+    const away = bearingDeg(store.uboat.lat, store.uboat.lon, entity.lat, entity.lon)
+    entity.zigzagOffset = Math.max(-70, Math.min(70, angleDiff(entity.baseCourse ?? entity.course, away)))
+    store.addLog(`${entity.name} dreht ab und läuft äußerste Kraft.`, 'warn')
   }
+}
+
+/**
+ * Granattreffer des Deckgeschützes: wenig Wirkung pro Schuss, aber Feuer frisst weiter.
+ * Kleine Frachter brauchen etwa 8–12 Treffer, große deutlich mehr.
+ */
+export function applyShellHit(store, entity, ship, pose) {
+  detach(ship, pose)
+  ship.damage = (ship.damage ?? 0) + rand(0.05, 0.1)
+  ship.shellHits = (ship.shellHits ?? 0) + 1
+  if (!ship.fire && Math.random() < 0.12) {
+    ship.fire = true
+    store.addLog(`${ship.name} brennt!`, 'contact')
+  }
+  ship.floodPerHour = Math.max(ship.floodPerHour ?? 0, ship.fire ? 0.08 : 0) + 0.01
+  const threshold = sinkThreshold(ship)
+  if (ship.state === 'sinking') return ship.state
+  if (ship.damage >= threshold) {
+    ship.state = 'sinking'
+    ship.sinkProgress = 0
+    ship.sinkDurationMs = rand(5, 15) * MIN
+    store.addLog(`${ship.name} sinkt nach ${ship.shellHits} Granattreffern.`, 'contact')
+  } else {
+    if (ship.state !== 'damaged') ship.state = 'damaged'
+    // Jeder Schuss braucht eine Beobachtung; nur der erste Treffer wird als Meldung eingeblendet
+    if (ship.shellHits === 1) store.addLog(`Treffer! Granate sitzt in ${ship.name}.`, 'contact')
+    else store.addLog(`Treffer – ${ship.shellHits}. Granate in ${ship.name}.`)
+  }
+  alertEntity(store, entity)
   return ship.state
 }
 
@@ -92,8 +132,9 @@ export function updateShips(store, dt) {
       for (let i = list.length - 1; i >= 0; i--) {
         const s = list[i]
         if (s.state === 'damaged') {
+          // Beschädigte Schiffe fallen auf höchstens 3 kn ab (schwer beschädigte bleiben liegen) – nie schneller werden
           const target = s.damage > 0.8 ? 0 : 3
-          s.speed = Math.max(target, s.speed - 0.01 * dt)
+          if (s.speed > target) s.speed = Math.max(target, s.speed - 0.01 * dt)
           if (s.floodPerHour) {
             s.damage += s.floodPerHour * (dt / 3600)
             if (s.damage >= sinkThreshold(s)) {
