@@ -1,0 +1,321 @@
+<script setup>
+import { computed, inject, onBeforeUnmount, onMounted, ref } from 'vue'
+import { useGameStore } from '../../stores/gameStore.js'
+import { acousticSources, beamReading, ownNoise, recentPings } from '../../engine/acoustics.js'
+import { tdcTakeOptics } from '../../engine/TorpedoSystem.js'
+import { HYDROPHONE, DEPTH } from '../../engine/uboatSpecs.js'
+import { normalize180, normalize360 } from '../../utils/geo.js'
+import { formatCourse } from '../../utils/format.js'
+
+const store = useGameStore()
+const audio = inject('audio')
+const listenRel = ref(0) // Horchrichtung relativ zum Bug
+const waterfall = ref(null)
+const reading = ref({ level: 0, source: null })
+const sources = ref([])
+const pingAlert = ref(null) // { bearing, contact }
+
+const R = 150
+const C = 170
+const ROW_INTERVAL_MS = 4000 // Spielzeit je Zeile des Peilschreibers
+const W = 720 // 0,5° je Pixel
+const H = 300
+
+const submerged = computed(() => store.uboat.depthMeters > DEPTH.surfaceMax)
+const tooFast = computed(() => Math.abs(store.uboat.speedKnots) > HYDROPHONE.maxOwnSpeed)
+const active = computed(() => submerged.value && !tooFast.value)
+const listenTrue = computed(() => normalize360(store.uboat.heading + listenRel.value))
+
+function point(rel, r) {
+  const a = ((rel - 90) * Math.PI) / 180
+  return { x: C + Math.cos(a) * r, y: C + Math.sin(a) * r }
+}
+const ticks = Array.from({ length: 36 }, (_, i) => i * 10)
+
+const classification = computed(() => {
+  const s = reading.value.source
+  if (!s) return null
+  const trend = s.rangeRate < -2 ? 'kommt näher' : s.rangeRate > 2 ? 'entfernt sich' : 'gleichbleibend'
+  const strength = s.level > 0.25 ? 'laut' : s.level > 0.08 ? 'deutlich' : 'schwach'
+  // Schraubenschläge pro Sekunde ≈ Umdrehungen bei einer Schraube mit einem Schlag je Umlauf
+  const rpm = s.kind === 'torpedo' || s.kind === 'sinking' ? null : Math.round(s.rpmHz * 60)
+  return { label: s.label, trend, strength, rpm, kind: s.kind, bearing: s.bearing }
+})
+
+// --- Peilschreiber -------------------------------------------------------
+let ctx = null
+let lastRowMs = null
+const colorLut = (() => {
+  const lut = new Uint8ClampedArray(256 * 3)
+  for (let i = 0; i < 256; i++) {
+    const v = i / 255
+    lut[i * 3] = Math.min(255, 10 + v * v * 330)
+    lut[i * 3 + 1] = Math.min(255, 18 + v * 260)
+    lut[i * 3 + 2] = Math.min(255, 28 + v * 240)
+  }
+  return lut
+})()
+
+function drawRow(srcs, pings) {
+  if (!ctx) return
+  ctx.drawImage(waterfall.value, 0, 0, W, H - 1, 0, 1, W, H - 1)
+  const row = ctx.createImageData(W, 1)
+  const noise = active.value ? 0.05 : 0.02
+  const self = active.value ? 0 : ownNoise(store) * 0.6
+  for (let x = 0; x < W; x++) {
+    const b = x / 2
+    let v = noise * Math.random() + self * (0.6 + Math.random() * 0.4)
+    if (active.value) {
+      for (const s of srcs) {
+        const off = normalize180(s.bearing - b) / 2.5
+        v += s.level * 1.6 * Math.exp(-off * off) * (0.75 + Math.random() * 0.5)
+      }
+      for (const p of pings) {
+        const off = normalize180(p.bearing - b) / 1.2
+        v += 0.9 * Math.exp(-off * off)
+      }
+    }
+    const i = Math.max(0, Math.min(255, Math.round(Math.sqrt(Math.min(1, v)) * 255)))
+    row.data.set([colorLut[i * 3], colorLut[i * 3 + 1], colorLut[i * 3 + 2], 255], x * 4)
+  }
+  ctx.putImageData(row, 0, 0)
+}
+
+let raf = 0
+let lastUi = 0
+let pingSeen = 0
+function frame(ts) {
+  raf = requestAnimationFrame(frame)
+  const srcs = active.value ? acousticSources(store) : []
+  const now = store.campaign.worldTimeMs
+  // Pings seit der letzten Zeile (Peilung vom eigenen Boot aus)
+  const fresh = recentPings.filter((p) => p.at > pingSeen)
+  if (fresh.length) pingSeen = fresh[fresh.length - 1].at
+  const pingBearings = fresh.map((p) => ({ bearing: bearingTo(p), contact: p.contact, at: p.at }))
+  if (pingBearings.length) pingAlert.value = { ...pingBearings[pingBearings.length - 1], until: ts + 4000 }
+  if (pingAlert.value && ts > pingAlert.value.until) pingAlert.value = null
+
+  if (lastRowMs == null || Math.abs(now - lastRowMs) >= ROW_INTERVAL_MS) {
+    const rows = lastRowMs == null ? 1 : Math.min(6, Math.floor(Math.abs(now - lastRowMs) / ROW_INTERVAL_MS))
+    for (let i = 0; i < rows; i++) drawRow(srcs, i === 0 ? pingBearings : [])
+    lastRowMs = now
+  }
+  const beam = beamReading(srcs, listenTrue.value)
+  audio.setHydrophone({
+    active: active.value && store.ui.audioEnabled,
+    level: beam.level,
+    rpmHz: beam.source?.rpmHz ?? 1,
+    kind: beam.source?.kind ?? null,
+  })
+  if (ts - lastUi > 120) {
+    lastUi = ts
+    reading.value = beam
+    sources.value = srcs
+      .filter((s) => s.level > 0.015)
+      .sort((a, b) => b.level - a.level)
+      .slice(0, 8)
+  }
+}
+
+function bearingTo(p) {
+  const u = store.uboat
+  const dLon = (p.lon - u.lon) * Math.cos((u.lat * Math.PI) / 180)
+  return normalize360((Math.atan2(dLon, p.lat - u.lat) * 180) / Math.PI)
+}
+
+// --- Bedienung -----------------------------------------------------------
+let drag = null
+function dialDown(ev) {
+  drag = true
+  ev.currentTarget.setPointerCapture(ev.pointerId)
+  dialMove(ev)
+}
+function dialMove(ev) {
+  if (!drag) return
+  const r = ev.currentTarget.getBoundingClientRect()
+  const x = ((ev.clientX - r.left) / r.width) * 340 - C
+  const y = ((ev.clientY - r.top) / r.height) * 340 - C
+  listenRel.value = normalize180((Math.atan2(x, -y) * 180) / Math.PI)
+}
+function dialUp() {
+  drag = null
+}
+function waterfallClick(ev) {
+  const r = ev.currentTarget.getBoundingClientRect()
+  const b = ((ev.clientX - r.left) / r.width) * 360
+  listenRel.value = normalize180(b - store.uboat.heading)
+}
+function onKey(ev) {
+  if (ev.target instanceof HTMLInputElement) return
+  const step = ev.shiftKey ? 10 : 2
+  if (ev.key === 'ArrowLeft') { listenRel.value = normalize180(listenRel.value - step); ev.preventDefault() }
+  else if (ev.key === 'ArrowRight') { listenRel.value = normalize180(listenRel.value + step); ev.preventDefault() }
+  else if (ev.key === 'Enter') sendToTdc()
+}
+function sendToTdc() {
+  tdcTakeOptics(store, listenTrue.value)
+  store.addLog(`TVhRe: Horchpeilung ${formatCourse(listenTrue.value)} übernommen (Entfernung geschätzt).`)
+}
+function steerTo() {
+  store.setHeading(Math.round(listenTrue.value))
+}
+
+onMounted(() => {
+  ctx = waterfall.value.getContext('2d')
+  ctx.fillStyle = '#0a121c'
+  ctx.fillRect(0, 0, W, H)
+  pingSeen = performance.now()
+  raf = requestAnimationFrame(frame)
+  window.addEventListener('keydown', onKey)
+})
+onBeforeUnmount(() => {
+  cancelAnimationFrame(raf)
+  window.removeEventListener('keydown', onKey)
+  audio.setHydrophone({ active: false })
+})
+
+const statusText = computed(() => {
+  if (!submerged.value) return 'Boot aufgetaucht – Horchgerät nicht klar'
+  if (tooFast.value) return `Eigengeräusch zu hoch – Fahrt unter ${HYDROPHONE.maxOwnSpeed} kn`
+  return 'Horchbereit'
+})
+const levelPct = computed(() => Math.min(100, Math.sqrt(reading.value.level) * 120))
+</script>
+
+<template>
+  <div class="hydro">
+    <section class="panel dial-panel">
+      <div class="panel-title">
+        <span>Gruppenhorchgerät · Horchrichtung</span>
+        <span :class="active ? 'text-cyan' : 'text-red'">{{ statusText }}</span>
+      </div>
+      <svg viewBox="0 0 340 340" class="dial" @pointerdown="dialDown" @pointermove="dialMove" @pointerup="dialUp">
+        <circle :cx="C" :cy="C" :r="R" fill="#081017" stroke="var(--line-strong)" />
+        <circle :cx="C" :cy="C" :r="R * 0.66" fill="none" stroke="#18232e" />
+        <g v-for="t in ticks" :key="t">
+          <line
+            :x1="point(t, R).x" :y1="point(t, R).y" :x2="point(t, R - (t % 30 ? 5 : 11)).x" :y2="point(t, R - (t % 30 ? 5 : 11)).y"
+            stroke="#3c5062"
+          />
+          <text v-if="t % 30 === 0" :x="point(t, R + 12).x" :y="point(t, R + 12).y + 3" text-anchor="middle" class="t">{{ t }}</text>
+        </g>
+        <!-- Quellen als Strahlen nach Pegel -->
+        <g v-if="active">
+          <line
+            v-for="s in sources" :key="s.id"
+            :x1="point(s.bearing - store.uboat.heading, R * 0.66).x" :y1="point(s.bearing - store.uboat.heading, R * 0.66).y"
+            :x2="point(s.bearing - store.uboat.heading, R * (0.66 + Math.min(0.32, s.level * 0.9))).x"
+            :y2="point(s.bearing - store.uboat.heading, R * (0.66 + Math.min(0.32, s.level * 0.9))).y"
+            :stroke="s.kind === 'escort' ? '#f59e0b' : s.kind === 'torpedo' ? '#ef4444' : '#38bdf8'"
+            stroke-width="3" stroke-linecap="round"
+          />
+        </g>
+        <!-- Hörstrahl -->
+        <g :transform="`rotate(${listenRel} ${C} ${C})`">
+          <path :d="`M ${C} ${C} L ${C - 22} ${C - R + 8} A ${R} ${R} 0 0 1 ${C + 22} ${C - R + 8} Z`" fill="rgba(56,189,248,0.12)" />
+          <line :x1="C" :y1="C" :x2="C" :y2="C - R + 6" stroke="var(--cyan)" stroke-width="2" />
+        </g>
+        <polygon :points="`${C},${C - 14} ${C + 6},${C + 10} ${C - 6},${C + 10}`" fill="#64748b" />
+        <text :x="C" :y="C + 32" text-anchor="middle" class="bow">Bug</text>
+      </svg>
+      <div class="readout">
+        <div>
+          <span class="label">Horchrichtung</span>
+          <span class="mono text-cyan big">{{ formatCourse(listenTrue) }}</span>
+          <span class="mono text-muted">{{ listenRel >= 0 ? 'Stb' : 'Bb' }} {{ Math.abs(Math.round(listenRel)) }}°</span>
+        </div>
+        <div class="meter"><div :style="{ width: levelPct + '%' }" /></div>
+        <div v-if="active && classification" class="class">
+          <div class="text-amber">{{ classification.label }}</div>
+          <div class="mono small">
+            {{ classification.strength }}, {{ classification.trend }}<template v-if="classification.rpm"> · ca. {{ classification.rpm }} U/min</template>
+          </div>
+        </div>
+        <div v-else class="text-muted small">{{ active ? 'Nichts im Hörstrahl.' : '' }}</div>
+        <div class="actions">
+          <button @click="sendToTdc">Peilung → TVhRe ⏎</button>
+          <button @click="steerTo">Boot auf Peilung</button>
+        </div>
+        <div class="hint">Gerät ziehen oder ←/→ drehen · Klick in den Peilschreiber springt zur Peilung</div>
+      </div>
+    </section>
+
+    <section class="panel recorder">
+      <div class="panel-title">
+        <span>Peilschreiber · rechtweisend</span>
+        <span v-if="pingAlert" class="ping" :class="{ contact: pingAlert.contact }">
+          ASDIC aus {{ formatCourse(pingAlert.bearing) }}{{ pingAlert.contact ? ' – Ortung!' : '' }}
+        </span>
+      </div>
+      <div class="wf-wrap">
+        <div class="axis">
+          <span v-for="b in [0, 45, 90, 135, 180, 225, 270, 315, 360]" :key="b" :style="{ left: (b / 360) * 100 + '%' }">{{ String(b % 360).padStart(3, '0') }}</span>
+        </div>
+        <div class="wf-box">
+          <canvas ref="waterfall" :width="W" :height="H" @click="waterfallClick" />
+          <div class="marker heading" :style="{ left: (store.uboat.heading / 360) * 100 + '%' }" title="Eigener Kurs" />
+          <div class="marker listen" :style="{ left: (listenTrue / 360) * 100 + '%' }" />
+          <div v-if="!active" class="wf-off">{{ statusText }}</div>
+        </div>
+        <div class="time-hint label">↓ älter · eine Zeile = {{ ROW_INTERVAL_MS / 1000 }} s Spielzeit</div>
+      </div>
+      <div class="list">
+        <div class="list-head label"><span>Peilung</span><span>Geräusch</span><span>Trend</span><span>Pegel</span></div>
+        <div v-if="!active || !sources.length" class="text-muted small pad">{{ active ? 'Keine Schraubengeräusche.' : '–' }}</div>
+        <div v-for="s in active ? sources : []" :key="s.id" class="list-row" @click="listenRel = normalize180(s.bearing - store.uboat.heading)">
+          <span class="mono text-cyan">{{ formatCourse(s.bearing) }}</span>
+          <span :class="{ 'text-amber': s.kind === 'escort', 'text-red': s.kind === 'torpedo' }">{{ s.label }}</span>
+          <span class="mono small">{{ s.rangeRate < -2 ? 'näher' : s.rangeRate > 2 ? 'weiter' : '–' }}</span>
+          <span class="bar"><i :style="{ width: Math.min(100, Math.sqrt(s.level) * 110) + '%' }" /></span>
+        </div>
+      </div>
+    </section>
+  </div>
+</template>
+
+<style scoped>
+.hydro { display: grid; grid-template-columns: minmax(360px, 420px) 1fr; gap: 8px; padding: 8px; height: 100%; }
+.panel { display: flex; flex-direction: column; min-height: 0; }
+.dial { width: 100%; max-height: 52vh; padding: 10px; cursor: grab; touch-action: none; }
+.t { font-family: var(--font-mono); font-size: 9px; fill: #6b7f92; }
+.bow { font-family: var(--font-label); font-size: 10px; fill: #64748b; letter-spacing: 0.1em; text-transform: uppercase; }
+.readout { padding: 6px 14px 14px; display: flex; flex-direction: column; gap: 8px; }
+.readout .label { font-size: 10px; margin-right: 8px; }
+.big { font-size: 20px; margin-right: 8px; }
+.meter { height: 8px; background: #0a1118; border: 1px solid var(--line); border-radius: 1px; overflow: hidden; }
+.meter > div { height: 100%; background: linear-gradient(90deg, #1e6f93, #38bdf8, #e0f2fe); transition: width 0.15s; }
+.class { font-size: 13px; }
+.small { font-size: 11px; }
+.actions { display: flex; gap: 6px; }
+.actions button {
+  flex: 1; height: 26px; font-family: var(--font-label); font-weight: 700; font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase;
+  background: var(--panel-2); color: var(--muted); border: 1px solid var(--line); border-radius: 2px; cursor: pointer;
+}
+.actions button:hover { color: var(--text); border-color: var(--line-strong); }
+.hint { font-size: 10px; color: var(--muted); }
+.recorder { min-width: 0; }
+.wf-wrap { padding: 8px 12px 4px; }
+.axis { position: relative; height: 14px; font-family: var(--font-mono); font-size: 10px; color: var(--muted); }
+.axis span { position: absolute; transform: translateX(-50%); }
+.wf-box { position: relative; border: 1px solid var(--line-strong); }
+canvas { display: block; width: 100%; height: 300px; image-rendering: pixelated; cursor: crosshair; }
+.marker { position: absolute; top: 0; bottom: 0; width: 0; pointer-events: none; }
+.marker.heading { border-left: 1px dashed rgba(148, 163, 184, 0.6); }
+.marker.listen { border-left: 2px solid rgba(56, 189, 248, 0.8); }
+.wf-off {
+  position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+  font-family: var(--font-label); letter-spacing: 0.12em; text-transform: uppercase; color: var(--red); background: rgba(8, 16, 23, 0.55);
+}
+.time-hint { font-size: 9px; margin-top: 3px; }
+.ping { font-size: 11px; color: var(--amber); animation: blink 0.8s steps(2) infinite; }
+.ping.contact { color: #fff; background: var(--red); padding: 1px 6px; border-radius: 2px; }
+@keyframes blink { 50% { opacity: 0.4; } }
+.list { flex: 1; overflow-y: auto; padding: 0 12px 10px; }
+.list-head, .list-row { display: grid; grid-template-columns: 70px 1fr 60px 120px; gap: 10px; align-items: center; }
+.list-head { font-size: 10px; padding: 6px 0 4px; border-bottom: 1px solid var(--line-strong); }
+.list-row { font-size: 12px; padding: 5px 0; border-bottom: 1px solid var(--line); cursor: pointer; }
+.list-row:hover { background: var(--panel-2); }
+.bar { height: 6px; background: #0a1118; border: 1px solid var(--line); }
+.bar i { display: block; height: 100%; background: var(--cyan); }
+.pad { padding: 8px 0; }
+</style>

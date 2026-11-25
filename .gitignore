@@ -1,0 +1,16 @@
+# Abhängigkeiten und Build
+node_modules/
+dist/
+
+# Umgebung und lokale Konfiguration
+.env
+.env.*
+
+# Logs und Werkzeuge
+*.log
+.playwright-mcp/
+
+# Betriebssystem und Editor
+.DS_Store
+.vscode/
+.idea/

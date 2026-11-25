@@ -1,0 +1,387 @@
+import { defineStore } from 'pinia'
+import { gridLabel } from '../utils/marineGrid.js'
+import { DEPTH, ordersFor, orderKnots, translateOrder } from '../engine/uboatSpecs.js'
+import { fireTorpedo, floodTube } from '../engine/TorpedoSystem.js'
+import { PORTS } from '../data/ports.js'
+import { distanceNm } from '../utils/geo.js'
+import { api } from '../services/api.js'
+
+const SAVE_KEY = 'eiserner-atlantik:save:v1'
+const PORT_RADIUS_NM = 12 // so nah muss das Boot an einem Stützpunkt sein, um einzulaufen
+const REFIT_DAYS = 21 // Werftliegezeit zwischen zwei Feindfahrten
+
+function freshTubes() {
+  return [
+    { id: 1, location: 'bow', loaded: true, type: 'G7a', depth: 4, status: 'loaded', readyAtMs: null, reloadAtMs: null },
+    { id: 2, location: 'bow', loaded: true, type: 'G7a', depth: 4, status: 'loaded', readyAtMs: null, reloadAtMs: null },
+    { id: 3, location: 'bow', loaded: true, type: 'G7e', depth: 4, status: 'loaded', readyAtMs: null, reloadAtMs: null },
+    { id: 4, location: 'bow', loaded: true, type: 'G7e', depth: 4, status: 'loaded', readyAtMs: null, reloadAtMs: null },
+    { id: 5, location: 'stern', loaded: true, type: 'G7e', depth: 4, status: 'loaded', readyAtMs: null, reloadAtMs: null },
+  ]
+}
+
+export const TIME_SCALES = [0, 1, 10, 60, 500]
+
+export const useGameStore = defineStore('game', {
+  state: () => ({
+    campaign: {
+      patrolNumber: 1,
+      captainName: 'KptLt. Remo',
+      boatName: 'U-604',
+      homePort: { name: 'Lorient', lat: 47.74, lon: -3.37 },
+      totalSunkBRT: 0,
+      worldTimeMs: Date.parse('1941-09-12T04:00:00Z'),
+      startTimeMs: Date.parse('1941-09-12T04:00:00Z'),
+      timeScale: 1,
+      gameOver: null, // { reason }
+    },
+    weather: {
+      windDirection: 240,
+      windSpeedKnots: 16,
+      fogDensity: 0.15,
+      waveHeightMeters: 2.2,
+    },
+    uboat: {
+      lat: 51.2,
+      lon: -14.5,
+      heading: 285,
+      targetHeading: 285,
+      speedKnots: 10,
+      targetSpeedKnots: 10, // PRD: 12 kn – an Telegraf "Halbe Fahrt" angeglichen
+      telegraph: 'halb',
+      depthMeters: 0,
+      targetDepthMeters: 0,
+      diveMode: 'normal', // normal | alarm | surface
+      periscopeRaised: false,
+      dieselPercent: 92.4,
+      batteryPercent: 100.0,
+      hullIntegrity: 100,
+      floodingRate: 0,
+      waypoints: [], // [{ lat, lon }]
+      track: [], // gefahrene Kurslinie [{ lat, lon }]
+      lastTrackMs: Number.MIN_SAFE_INTEGER, // Spielzeit 1941 ist negativ (vor 1970) – 0 läge in der Zukunft
+      // status: loaded (nicht bewässert) | flooding | ready | empty | reloading
+      tubes: freshTubes(),
+      reserveTorpedoes: 9,
+      tdc: {
+        selectedTube: 1,
+        targetBearing: 0,
+        targetCourse: 90,
+        targetSpeedKnots: 9,
+        targetRangeMeters: 1800,
+        calculatedGyroAngle: 0,
+        // Koppelrechnung: Zielort zum Eingabezeitpunkt, von dort mit Kurs/Fahrt fortgeschrieben
+        hasData: false,
+        anchorLat: 0,
+        anchorLon: 0,
+        inputTimeMs: 0,
+        solution: null, // { valid, reason, aob, gyroAngle, aimBearing, runTimeSeconds, runDistanceMeters }
+      },
+    },
+    entities: [], // Aktive Schiffe (Konvois, Eskorten, Einzelfahrer) & laufende Torpedos
+    contacts: [], // Sensor-Kontakte: { entityId, source, lat, lon, course, speed, bearing, firstMs, lastMs, lost }
+    radioLog: [], // BdU-Befehle & eigene Statusberichte
+    sunkLog: [], // Versenkte Schiffe: { id, name, type, brt, timestamp, grid }
+    logbook: [], // Kriegstagebuch: { id, timeMs, text, level }
+    optics: {
+      bridgeYaw: 0, // Blickrichtung relativ zum Bug (°)
+      periscopeYaw: 0,
+      periscopeZoom: 'low', // low = 1,5x | high = 6x
+      periscopeExtension: 0.7, // 0 … 1 (Sehrohr-Höhenregler)
+      binoculars: false,
+      stadimeter: false,
+      stadimeterAngle: 0.5, // gemessene Winkelhöhe (°)
+      stadimeterMast: 30, // angenommene Masthöhe (m)
+    },
+    environment: {
+      sunElevation: 0,
+      dayPhase: null, // wird beim ersten Sensor-Tick gesetzt
+      ownVisualRangeNm: 0, // so weit sieht der eigene Ausguck
+      exposureRangeNm: 0, // aus dieser Entfernung wird das Boot gesichtet
+      hydrophoneActive: false,
+    },
+    director: {
+      nextId: 1,
+      nextConvoyMs: 0,
+      nextIndependentMs: 0,
+      nextWeatherMs: 0,
+      convoyNumbers: { HX: 148, SC: 42, ON: 15, OG: 73, HG: 72 },
+      pendingRadio: [], // geplante Funksprüche { atMs, type }
+      lastTransmission: null, // eigener Funkspruch { lat, lon, timeMs } – Funkpeilung durch Geleitboote
+      lastDcLogMs: Number.MIN_SAFE_INTEGER,
+      combat: false,
+      initialized: false,
+    },
+    ui: {
+      station: 'map',
+      alarm: 'none', // none | contact | alarm
+      unreadRadio: 0,
+      audioEnabled: true,
+      backend: 'unknown', // unknown | online | offline
+      mapFocus: null, // { lat, lon } -> Karte zentriert darauf
+      shake: null, // { at, strength } – Erschütterung durch Wasserbomben
+    },
+  }),
+
+  getters: {
+    gridLabel: (s) => gridLabel(s.uboat.lat, s.uboat.lon),
+    isSubmerged: (s) => s.uboat.depthMeters > DEPTH.surfaceMax,
+    telegraphOptions: (s) => ordersFor(s.uboat.depthMeters > DEPTH.surfaceMax || s.uboat.targetDepthMeters > 0),
+    activeContacts: (s) => s.contacts.filter((c) => !c.lost),
+    /** Nächster eigener Stützpunkt in Einlaufweite (aufgetaucht), sonst null. */
+    nearbyBase: (s) => {
+      if (s.uboat.depthMeters > DEPTH.surfaceMax) return null
+      return PORTS.filter((p) => p.base).find((p) => distanceNm(s.uboat.lat, s.uboat.lon, p.lat, p.lon) <= PORT_RADIUS_NM) ?? null
+    },
+    patrolSunk: (s) => s.sunkLog.filter((x) => (x.patrol ?? 1) === s.campaign.patrolNumber),
+    visibleMarkers: (s) => s.radioLog.filter((m) => m.marker && m.markerVisible && m.decrypted),
+  },
+
+  actions: {
+    // --- Zeit & Stationen -------------------------------------------------
+    setTimeScale(scale) {
+      if (this.campaign.gameOver) return
+      this.campaign.timeScale = scale
+    },
+    setStation(station) {
+      this.ui.station = station
+      if (station === 'radio') this.ui.unreadRadio = 0
+    },
+    focusMap(lat, lon) {
+      this.ui.mapFocus = { lat, lon, at: Date.now() }
+      this.setStation('map')
+    },
+
+    // --- Logbuch ----------------------------------------------------------
+    nextId(prefix = 'e') {
+      return `${prefix}${this.director.nextId++}`
+    },
+    addLog(text, level = 'info') {
+      this.logbook.unshift({ id: this.nextId('l'), timeMs: this.campaign.worldTimeMs, text, level })
+      if (this.logbook.length > 300) this.logbook.length = 300
+    },
+
+    // --- Maschine & Ruder -------------------------------------------------
+    setTelegraph(key) {
+      const submerged = this.uboat.depthMeters > DEPTH.surfaceMax || this.uboat.targetDepthMeters > 0
+      const order = translateOrder(key, submerged)
+      this.uboat.telegraph = order
+      this.uboat.targetSpeedKnots = orderKnots(order, submerged)
+    },
+    /** Telegraf nach Tiefenwechsel auf die passende Maschine umstellen. */
+    syncTelegraph() {
+      const submerged = this.uboat.depthMeters > DEPTH.surfaceMax || this.uboat.targetDepthMeters > 0
+      const order = translateOrder(this.uboat.telegraph, submerged)
+      this.uboat.telegraph = order
+      this.uboat.targetSpeedKnots = orderKnots(order, submerged)
+    },
+    setHeading(deg) {
+      this.uboat.waypoints = []
+      this.uboat.targetHeading = ((deg % 360) + 360) % 360
+    },
+    addWaypoint(lat, lon) {
+      this.uboat.waypoints.push({ lat, lon })
+    },
+    removeLastWaypoint() {
+      this.uboat.waypoints.pop()
+    },
+    clearWaypoints() {
+      this.uboat.waypoints = []
+    },
+
+    // --- Tiefe ------------------------------------------------------------
+    orderDepth(meters, mode = 'normal') {
+      const depth = Math.max(0, Math.min(DEPTH.max, meters))
+      if (depth > DEPTH.periscopeMax) this.uboat.periscopeRaised = false
+      this.uboat.targetDepthMeters = depth
+      this.uboat.diveMode = depth === 0 ? 'surface' : mode
+      this.syncTelegraph()
+    },
+    alarmDive() {
+      this.ui.alarm = 'alarm'
+      this.orderDepth(DEPTH.alarm, 'alarm')
+      this.addLog('ALAAARM! Fluten – Boot geht auf 40 m.', 'alarm')
+      this.$audio?.alarm()
+    },
+    periscopeDepth() {
+      this.orderDepth(DEPTH.periscope)
+      this.addLog('Auf Sehrohrtiefe gehen (12 m).')
+    },
+    surface() {
+      this.orderDepth(0)
+      this.uboat.periscopeRaised = false
+      this.ui.alarm = 'none'
+      this.addLog('Auftauchen! Anblasen.')
+    },
+    togglePeriscope() {
+      const d = this.uboat.depthMeters
+      if (!this.uboat.periscopeRaised && (d < DEPTH.periscopeMin || d > DEPTH.periscopeMax)) {
+        this.addLog('Sehrohr nur auf Sehrohrtiefe (9–14 m) ausfahrbar.', 'warn')
+        return false
+      }
+      this.uboat.periscopeRaised = !this.uboat.periscopeRaised
+      return true
+    },
+    fireTorpedo() {
+      return fireTorpedo(this)
+    },
+    floodTube(id) {
+      return floodTube(this, id)
+    },
+    floodAllTubes() {
+      this.uboat.tubes.forEach((t) => floodTube(this, t.id))
+    },
+    selectTube(id) {
+      this.uboat.tdc.selectedTube = id
+    },
+    setTubeDepth(id, depth) {
+      const t = this.uboat.tubes.find((x) => x.id === id)
+      if (t) t.depth = Math.max(2, Math.min(10, Math.round(depth)))
+    },
+
+    // --- Funkraum ---------------------------------------------------------
+    receiveRadio(msg) {
+      this.radioLog.unshift({
+        id: this.nextId('r'),
+        timeMs: this.campaign.worldTimeMs,
+        decrypted: false,
+        markerVisible: false,
+        ...msg,
+      })
+      if (this.ui.station !== 'radio') this.ui.unreadRadio++
+      this.$audio?.morse()
+    },
+    decryptMessage(id) {
+      const m = this.radioLog.find((x) => x.id === id)
+      if (m) m.decrypted = true
+    },
+    toggleMarker(id, visible) {
+      const m = this.radioLog.find((x) => x.id === id)
+      if (m?.marker) m.markerVisible = visible ?? !m.markerVisible
+    },
+
+    // --- Spielstand -------------------------------------------------------
+    snapshot() {
+      const snap = JSON.parse(JSON.stringify(this.$state))
+      snap.ui = { ...snap.ui, mapFocus: null, shake: null, backend: 'unknown' }
+      return snap
+    },
+    applyState(state) {
+      const audioEnabled = this.ui.audioEnabled
+      const backend = this.ui.backend
+      this.$reset()
+      this.$patch(state)
+      // Ältere Spielstände (vor M3) ohne Rohrstatus nachrüsten
+      for (const t of this.uboat.tubes) if (!t.status) t.status = t.loaded ? 'loaded' : 'empty'
+      this.ui.audioEnabled = audioEnabled
+      this.ui.backend = backend
+      this.campaign.timeScale = 1
+    },
+    async checkBackend() {
+      try {
+        await api.health()
+        this.ui.backend = 'online'
+      } catch {
+        this.ui.backend = 'offline'
+      }
+      return this.ui.backend === 'online'
+    },
+    /** Lokal sichern und – falls erreichbar – auf dem Server. */
+    async saveGame() {
+      const snap = this.snapshot()
+      localStorage.setItem(SAVE_KEY, JSON.stringify({ savedAt: Date.now(), state: snap }))
+      let remote = false
+      if (this.ui.backend !== 'offline') {
+        try {
+          await api.saveGame({
+            captainName: this.campaign.captainName,
+            patrolNumber: this.campaign.patrolNumber,
+            marineGrid: this.gridLabel.slice(0, 10),
+            stateJson: snap,
+          })
+          remote = true
+          this.ui.backend = 'online'
+        } catch {
+          this.ui.backend = 'offline'
+        }
+      }
+      this.addLog(remote ? 'Spielstand gesichert (Server und lokal).' : 'Spielstand lokal gesichert.')
+      return { remote }
+    },
+    hasSave() {
+      return !!localStorage.getItem(SAVE_KEY)
+    },
+    loadGame() {
+      const raw = localStorage.getItem(SAVE_KEY)
+      if (!raw) return false
+      this.applyState(JSON.parse(raw).state)
+      this.addLog('Spielstand geladen.')
+      return true
+    },
+    async loadRemoteGame(captainName) {
+      const { stateJson } = await api.loadGame(captainName)
+      this.applyState(stateJson)
+      this.addLog('Spielstand vom Server geladen.')
+      return true
+    },
+
+    // --- Feindfahrt beenden -------------------------------------------------
+    /**
+     * Einlaufen: Feindfahrt beim BdU (Server) verbuchen, Boot überholen, nächste Fahrt vorbereiten.
+     * @returns {Promise<{ ships, brt, remote, result, error }>}
+     */
+    async endPatrol() {
+      const base = this.nearbyBase
+      if (!base) throw new Error('Kein Stützpunkt in Reichweite')
+      const ships = this.patrolSunk.map((x) => ({ name: x.name, type: x.type, brt: x.brt, grid: x.grid }))
+      const brt = ships.reduce((sum, x) => sum + x.brt, 0)
+      let remote = false
+      let result = null
+      let error = null
+      try {
+        result = await api.completePatrol({ captainName: this.campaign.captainName, sunkShips: ships })
+        remote = true
+        this.ui.backend = 'online'
+      } catch (err) {
+        error = err.message
+        this.ui.backend = 'offline'
+      }
+      const summary = { ships, brt, remote, result, error, base: base.name, patrol: this.campaign.patrolNumber }
+      this.addLog(`${this.campaign.boatName} in ${base.name} eingelaufen. ${this.campaign.patrolNumber}. Feindfahrt beendet: ${ships.length} Schiffe, ${brt.toLocaleString('de-DE')} BRT.`)
+      this.startNextPatrol(base)
+      return summary
+    },
+    startNextPatrol(base) {
+      const c = this.campaign
+      c.patrolNumber++
+      c.worldTimeMs += REFIT_DAYS * 86400000
+      c.startTimeMs = c.worldTimeMs
+      c.homePort = { name: base.name, lat: base.lat, lon: base.lon }
+      c.timeScale = 1
+      const u = this.uboat
+      Object.assign(u, {
+        lat: base.lat - 0.15, lon: base.lon - 0.3, heading: 260, targetHeading: 260,
+        speedKnots: 0, targetSpeedKnots: 0, telegraph: 'stop', depthMeters: 0, targetDepthMeters: 0,
+        periscopeRaised: false, dieselPercent: 100, batteryPercent: 100, hullIntegrity: 100, floodingRate: 0,
+        waypoints: [], track: [], lastTrackMs: Number.MIN_SAFE_INTEGER, tubes: freshTubes(), reserveTorpedoes: 9,
+      })
+      u.tdc.hasData = false
+      u.tdc.solution = null
+      // Lage nach drei Wochen Werftzeit: neues Geleitzug-Lagebild, neuer Operationsbefehl
+      this.entities = []
+      this.contacts = []
+      this.radioLog = []
+      this.director.initialized = false
+      this.director.lastTransmission = null
+      this.ui.alarm = 'none'
+      this.addLog(`${c.boatName} läuft zur ${c.patrolNumber}. Feindfahrt aus ${base.name} aus.`)
+    },
+    newGame() {
+      const { audioEnabled, backend } = this.ui
+      this.$reset()
+      this.ui.audioEnabled = audioEnabled
+      this.ui.backend = backend
+      // Der AiDirector initialisiert Konvois & Befehle beim nächsten Tick.
+    },
+  },
+})
