@@ -8,6 +8,7 @@ import { allShips } from './shipPositions.js'
 import { on } from './events.js'
 import { createOcean, setOceanWaves } from './three/ocean.js'
 import { createSky, skyColors } from './three/sky.js'
+import { AdaptiveRenderScale } from './three/renderScale.js'
 import { buildShipModel, disposeShipModel } from './three/shipModels.js'
 import { EffectsManager, ShipFire, TorpedoWake } from './three/effects.js'
 import { PERIOD, waveHeightAt, waveParams, waveSlopeAt } from './three/waves.js'
@@ -19,6 +20,7 @@ const M_PER_DEG = METERS_PER_NM * NM_PER_DEG_LAT
 class ThreeSceneManager {
   constructor() {
     this.renderer = null
+    this.renderScale = new AdaptiveRenderScale()
     this.container = null
     this.raf = 0
     this.time = 0
@@ -32,7 +34,8 @@ class ThreeSceneManager {
 
   init() {
     const r = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' })
-    r.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5))
+    this.maxPixelRatio = Math.min(window.devicePixelRatio || 1, 1.5)
+    r.setPixelRatio(this.maxPixelRatio * this.renderScale.scale)
     r.outputColorSpace = THREE.SRGBColorSpace
     r.toneMapping = THREE.NoToneMapping
     r.domElement.style.display = 'block'
@@ -86,11 +89,21 @@ class ThreeSceneManager {
     this.resizeObs.observe(container)
     this.resize()
     this.lastTs = performance.now()
+    this.renderScale.resetMeasurements()
+    let measure = false
     const loop = (ts) => {
       this.raf = requestAnimationFrame(loop)
-      const dt = Math.min(0.1, (ts - this.lastTs) / 1000)
+      const elapsedMs = ts - this.lastTs
       this.lastTs = ts
-      this.frame(dt)
+      if (document.hidden || !container.clientWidth || !container.clientHeight) {
+        this.renderScale.resetMeasurements()
+        measure = false
+      } else {
+        const scale = measure && elapsedMs < 500 ? this.renderScale.sample(elapsedMs) : null
+        if (scale !== null) this.renderer.setPixelRatio(this.maxPixelRatio * scale)
+        measure = true
+      }
+      this.frame(Math.min(0.1, elapsedMs / 1000))
     }
     this.raf = requestAnimationFrame(loop)
   }
