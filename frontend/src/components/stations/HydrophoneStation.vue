@@ -11,11 +11,11 @@ const store = useGameStore()
 const audio = inject('audio')
 const listenRel = ref(0) // Horchrichtung relativ zum Bug
 const waterfall = ref(null)
-const reading = ref({ level: 0, source: null })
+const reading = ref({ level: 0, source: null, count: 0 })
 const sources = ref([])
 const pingAlert = ref(null) // { bearing, contact }
 
-const R = 150
+const R = 144
 const C = 170
 const ROW_INTERVAL_MS = 4000 // Spielzeit je Zeile des Peilschreibers
 const W = 720 // 0,5° je Pixel
@@ -39,7 +39,7 @@ const classification = computed(() => {
   const strength = s.level > 0.25 ? 'laut' : s.level > 0.08 ? 'deutlich' : 'schwach'
   // Schraubenschläge pro Sekunde ≈ Umdrehungen bei einer Schraube mit einem Schlag je Umlauf
   const rpm = s.kind === 'torpedo' || s.kind === 'sinking' ? null : Math.round(s.rpmHz * 60)
-  return { label: s.label, trend, strength, rpm, kind: s.kind, bearing: s.bearing }
+  return { label: s.label, trend, strength, rpm, kind: s.kind, bearing: s.bearing, count: reading.value.count ?? 1 }
 })
 
 // --- Peilschreiber -------------------------------------------------------
@@ -49,9 +49,10 @@ const colorLut = (() => {
   const lut = new Uint8ClampedArray(256 * 3)
   for (let i = 0; i < 256; i++) {
     const v = i / 255
-    lut[i * 3] = Math.min(255, 10 + v * v * 330)
-    lut[i * 3 + 1] = Math.min(255, 18 + v * 260)
-    lut[i * 3 + 2] = Math.min(255, 28 + v * 240)
+    // Phosphor-Grün / Bernstein-Glühen statt Neonblau
+    lut[i * 3] = Math.min(255, 11 + v * v * 280 + v * 65)
+    lut[i * 3 + 1] = Math.min(255, 16 + v * 225)
+    lut[i * 3 + 2] = Math.min(255, 14 + v * 105)
   }
   return lut
 })()
@@ -60,8 +61,9 @@ function drawRow(srcs, pings) {
   if (!ctx) return
   ctx.drawImage(waterfall.value, 0, 0, W, H - 1, 0, 1, W, H - 1)
   const row = ctx.createImageData(W, 1)
-  const noise = active.value ? 0.05 : 0.02
-  const self = active.value ? 0 : ownNoise(store) * 0.6
+  const noise = active.value ? 0.05 : 0.015
+  // Aufgetaucht ist das GHG außer Wasser (dunkles Band); nur bei zu schneller Tauchfahrt rauscht es.
+  const self = !submerged.value || active.value ? 0 : Math.min(0.28, ownNoise(store) * 0.22)
   for (let x = 0; x < W; x++) {
     const b = x / 2
     let v = noise * Math.random() + self * (0.6 + Math.random() * 0.4)
@@ -162,7 +164,7 @@ function steerTo() {
 
 onMounted(() => {
   ctx = waterfall.value.getContext('2d')
-  ctx.fillStyle = '#0a121c'
+  ctx.fillStyle = '#0b100e'
   ctx.fillRect(0, 0, W, H)
   pingSeen = performance.now()
   raf = requestAnimationFrame(frame)
@@ -190,14 +192,22 @@ const levelPct = computed(() => Math.min(100, Math.sqrt(reading.value.level) * 1
         <span :class="active ? 'text-cyan' : 'text-red'">{{ statusText }}</span>
       </div>
       <svg viewBox="0 0 340 340" class="dial" @pointerdown="dialDown" @pointermove="dialMove" @pointerup="dialUp">
-        <circle :cx="C" :cy="C" :r="R" fill="#081017" stroke="var(--line-strong)" />
-        <circle :cx="C" :cy="C" :r="R * 0.66" fill="none" stroke="#18232e" />
+        <defs>
+          <linearGradient id="ghgBrass" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stop-color="#dbb56c" />
+            <stop offset="50%" stop-color="#87662c" />
+            <stop offset="100%" stop-color="#443213" />
+          </linearGradient>
+        </defs>
+        <circle :cx="C" :cy="C" :r="R + 7" fill="#101414" stroke="url(#ghgBrass)" stroke-width="4" />
+        <circle :cx="C" :cy="C" :r="R" fill="#090d0c" stroke="#534222" />
+        <circle :cx="C" :cy="C" :r="R * 0.66" fill="none" stroke="#222c28" />
         <g v-for="t in ticks" :key="t">
           <line
             :x1="point(t, R).x" :y1="point(t, R).y" :x2="point(t, R - (t % 30 ? 5 : 11)).x" :y2="point(t, R - (t % 30 ? 5 : 11)).y"
-            stroke="#3c5062"
+            :stroke="t % 30 === 0 ? '#a8a290' : '#4a544e'"
           />
-          <text v-if="t % 30 === 0" :x="point(t, R + 12).x" :y="point(t, R + 12).y + 3" text-anchor="middle" class="t">{{ t }}</text>
+          <text v-if="t % 30 === 0" :x="point(t, R + 17).x" :y="point(t, R + 17).y + 3" text-anchor="middle" class="t">{{ t }}</text>
         </g>
         <!-- Quellen als Strahlen nach Pegel -->
         <g v-if="active">
@@ -206,16 +216,16 @@ const levelPct = computed(() => Math.min(100, Math.sqrt(reading.value.level) * 1
             :x1="point(s.bearing - store.uboat.heading, R * 0.66).x" :y1="point(s.bearing - store.uboat.heading, R * 0.66).y"
             :x2="point(s.bearing - store.uboat.heading, R * (0.66 + Math.min(0.32, s.level * 0.9))).x"
             :y2="point(s.bearing - store.uboat.heading, R * (0.66 + Math.min(0.32, s.level * 0.9))).y"
-            :stroke="s.kind === 'escort' ? '#f59e0b' : s.kind === 'torpedo' ? '#ef4444' : '#38bdf8'"
+            :stroke="s.kind === 'escort' ? '#e5a93c' : s.kind === 'torpedo' ? '#e05246' : '#9ec7a6'"
             stroke-width="3" stroke-linecap="round"
           />
         </g>
         <!-- Hörstrahl -->
         <g :transform="`rotate(${listenRel} ${C} ${C})`">
-          <path :d="`M ${C} ${C} L ${C - 22} ${C - R + 8} A ${R} ${R} 0 0 1 ${C + 22} ${C - R + 8} Z`" fill="rgba(56,189,248,0.12)" />
+          <path :d="`M ${C} ${C} L ${C - 22} ${C - R + 8} A ${R} ${R} 0 0 1 ${C + 22} ${C - R + 8} Z`" fill="rgba(158,199,166,0.14)" />
           <line :x1="C" :y1="C" :x2="C" :y2="C - R + 6" stroke="var(--cyan)" stroke-width="2" />
         </g>
-        <polygon :points="`${C},${C - 14} ${C + 6},${C + 10} ${C - 6},${C + 10}`" fill="#64748b" />
+        <polygon :points="`${C},${C - 14} ${C + 6},${C + 10} ${C - 6},${C + 10}`" fill="var(--brass)" />
         <text :x="C" :y="C + 32" text-anchor="middle" class="bow">Bug</text>
       </svg>
       <div class="readout">
@@ -226,15 +236,31 @@ const levelPct = computed(() => Math.min(100, Math.sqrt(reading.value.level) * 1
         </div>
         <div class="meter"><div :style="{ width: levelPct + '%' }" /></div>
         <div v-if="active && classification" class="class">
-          <div class="text-amber">{{ classification.label }}</div>
+          <div class="text-amber">
+            {{ classification.label }}
+            <span v-if="classification.count > 1" class="text-muted small">({{ classification.count }} Schiffe)</span>
+          </div>
           <div class="mono small">
             {{ classification.strength }}, {{ classification.trend }}<template v-if="classification.rpm"> · ca. {{ classification.rpm }} U/min</template>
           </div>
         </div>
         <div v-else class="text-muted small">{{ active ? 'Nichts im Hörstrahl.' : '' }}</div>
+        <div class="boat-strip mono">
+          <span><em class="label">Tiefe</em> {{ Math.round(store.uboat.depthMeters) }} m</span>
+          <span><em class="label">Fahrt</em> {{ Math.abs(store.uboat.speedKnots).toFixed(1) }} kn</span>
+          <span :class="store.uboat.hullIntegrity < 50 ? 'text-red' : store.uboat.hullIntegrity < 85 ? 'text-amber' : ''">
+            <em class="label">Rumpf</em> {{ Math.round(store.uboat.hullIntegrity) }}%
+          </span>
+          <span v-if="store.uboat.floodingRate > 0.05" class="text-red">
+            <em class="label">Leck</em> {{ store.uboat.floodingRate.toFixed(0) }} t/h
+          </span>
+          <span :class="store.uboat.batteryPercent < 20 ? 'text-red' : store.uboat.batteryPercent < 40 ? 'text-amber' : ''">
+            <em class="label">Batt</em> {{ Math.round(store.uboat.batteryPercent) }}%
+          </span>
+        </div>
         <div class="actions">
-          <button @click="sendToTdc">Peilung → TVhRe ⏎</button>
-          <button @click="steerTo">Boot auf Peilung</button>
+          <button type="button" @click="sendToTdc">Peilung → TVhRe ⏎</button>
+          <button type="button" @click="steerTo">Boot auf Peilung</button>
         </div>
         <div class="hint">Gerät ziehen oder ←/→ drehen · Klick in den Peilschreiber springt zur Peilung</div>
       </div>
@@ -282,16 +308,24 @@ const levelPct = computed(() => Math.min(100, Math.sqrt(reading.value.level) * 1
 .readout { padding: 6px 14px 14px; display: flex; flex-direction: column; gap: 8px; }
 .readout .label { font-size: 10px; margin-right: 8px; }
 .big { font-size: 20px; margin-right: 8px; }
-.meter { height: 8px; background: #0a1118; border: 1px solid var(--line); border-radius: 1px; overflow: hidden; }
-.meter > div { height: 100%; background: linear-gradient(90deg, #1e6f93, #38bdf8, #e0f2fe); transition: width 0.15s; }
+.meter { height: 8px; background: var(--bg-deep); border: 1px solid var(--line-strong); border-radius: 1px; overflow: hidden; }
+.meter > div { height: 100%; background: linear-gradient(90deg var(--in-oklab), var(--cyan-dim), var(--cyan), var(--amber)); transition: width 0.15s; }
 .class { font-size: 13px; }
 .small { font-size: 11px; }
 .actions { display: flex; gap: 6px; }
+.boat-strip {
+  display: flex; flex-wrap: wrap; gap: 6px 12px; padding: 6px 8px; font-size: 11px;
+  background: rgba(8, 16, 23, 0.72); border: 1px solid var(--line); border-radius: 2px;
+}
+.boat-strip em { font-style: normal; margin-right: 4px; font-size: 9px; }
 .actions button {
-  flex: 1; height: 26px; font-family: var(--font-label); font-weight: 700; font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase;
+  flex: 1; min-block-size: 28px; font-family: var(--font-label); font-weight: 700; font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase;
   background: var(--panel-2); color: var(--muted); border: 1px solid var(--line); border-radius: 2px; cursor: pointer;
 }
-.actions button:hover { color: var(--text); border-color: var(--line-strong); }
+@media (hover: hover) {
+  .actions button:hover { color: var(--text); border-color: var(--line-strong); }
+}
+.actions button:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
 .hint { font-size: 10px; color: var(--muted); }
 .recorder { min-width: 0; }
 .wf-wrap { padding: 8px 12px 4px; }
@@ -304,7 +338,8 @@ canvas { display: block; width: 100%; height: 300px; image-rendering: pixelated;
 .marker.listen { border-left: 2px solid rgba(56, 189, 248, 0.8); }
 .wf-off {
   position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
-  font-family: var(--font-label); letter-spacing: 0.12em; text-transform: uppercase; color: var(--red); background: rgba(8, 16, 23, 0.55);
+  font-family: var(--font-label); font-size: 15px; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase;
+  color: #f87171; background: rgba(8, 16, 23, 0.84); text-shadow: 0 1px 4px rgba(0, 0, 0, 0.9);
 }
 .time-hint { font-size: 9px; margin-top: 3px; }
 .ping { font-size: 11px; color: var(--amber); animation: blink 0.8s steps(2) infinite; }

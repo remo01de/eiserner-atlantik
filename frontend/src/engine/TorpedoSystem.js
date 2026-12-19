@@ -2,6 +2,7 @@
 import { angleDiff, bearingDeg, distanceNm, DEG, METERS_PER_NM, movePosition, normalize180, normalize360, toLocalNm } from '../utils/geo.js'
 import { firingSolution, TORPEDO_SPECS } from '../utils/ballistics.js'
 import { shipDimensions } from '../data/ships.js'
+import { isLand } from '../data/coastline.js'
 import { DEPTH } from './uboatSpecs.js'
 import { allShips } from './shipPositions.js'
 import { applyTorpedoHit } from './DamageSystem.js'
@@ -33,6 +34,7 @@ export function floodTube(store, id) {
   t.status = 'flooding'
   t.readyAtMs = store.campaign.worldTimeMs + TUBE_FLOOD_MS
   store.addLog(`Rohr ${tubeName(id)} bewässern.`)
+  store.$audio?.voice?.('tube_flood', { priority: 0 })
   return true
 }
 
@@ -42,6 +44,7 @@ function updateTubes(store) {
     if (t.status === 'flooding' && now >= t.readyAtMs) {
       t.status = 'ready'
       store.addLog(`Rohr ${tubeName(t.id)} klar.`)
+      store.$audio?.voice?.('tube_ready', { priority: 0 })
     } else if (t.status === 'empty' && store.uboat.reserveTorpedoes > 0 && !t.reloadAtMs) {
       t.reloadAtMs = now + RELOAD_MS[t.location]
       t.status = 'reloading'
@@ -332,6 +335,11 @@ export function updateTorpedoes(store, dt) {
     const prevLat = t.lat
     const prevLon = t.lon
     const p = movePosition(t.lat, t.lon, t.heading, stepM / METERS_PER_NM)
+    if (isLand(p.lat, p.lon)) {
+      store.addLog(`Torpedo aus Rohr ${tubeName(t.tube)} an der Küste aufgelaufen.`, 'warn')
+      endTorpedo(store, t)
+      continue
+    }
     t.lat = p.lat
     t.lon = p.lon
     t.runMeters += stepM

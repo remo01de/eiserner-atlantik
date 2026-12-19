@@ -6,7 +6,8 @@ import { movePosition, distanceNm } from '../src/utils/geo.js'
 import { findTargetAtBearing } from '../src/engine/optics.js'
 import { tdcAutoFill, tdcTargetEstimate } from '../src/engine/TorpedoSystem.js'
 import { shipPose } from '../src/engine/shipPositions.js'
-import { applyShellHit } from '../src/engine/DamageSystem.js'
+import { applyShellHit, applyTorpedoHit } from '../src/engine/DamageSystem.js'
+import { acousticSources } from '../src/engine/acoustics.js'
 
 /** Einzelfahrer 2 000 m östlich, Kurs Nord – Boot liegt gestoppt mit Kurs Ost. */
 function setupTarget(store, loop, { type = 'Kleiner Frachter', brt = 3000, rangeM = 2000 } = {}) {
@@ -104,6 +105,56 @@ describe('Waffensystem', () => {
     loop.advance(600)
     expect(ship.state).toBe('damaged')
     expect(ship.speed).toBeLessThanOrEqual(0.5)
+  })
+
+  it('schwer beschädigter Einzelfahrer läuft nicht als Geisterkontakt weiter und bleibt optisch am Kartenort', () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0.6) // Treffer mit schwerem Schaden, aber noch nicht sofort sinkend
+    const e = setupTarget(store, loop, { type: 'Tanker', brt: 10000, rangeM: 1800 })
+    const ship = e.ships[0]
+    // Tag & klare Sicht sicherstellen
+    const d = new Date(store.campaign.worldTimeMs)
+    d.setUTCHours(13, 0, 0, 0)
+    store.campaign.worldTimeMs = d.getTime()
+    store.weather.fogDensity = 0.05
+
+    applyTorpedoHit(store, e, ship, shipPose(e, ship))
+    ship.damage = 0.95 // schwer beschädigt → stoppt auf 0 kn
+    ship.floodPerHour = 0 // soll während des Tests nicht wegsinken
+
+    // 25 Minuten vorrücken (auch falls beim ersten Tick ein neuer Sichtkontakt den Rest eines advance-Schritts abbricht)
+    const until = store.campaign.worldTimeMs + 25 * 60 * 1000
+    while (store.campaign.worldTimeMs < until) loop.advance((until - store.campaign.worldTimeMs) / 1000)
+
+    expect(ship.state).toBe('damaged')
+    expect(ship.speed).toBe(0)
+    expect(e.speed).toBe(0)
+    // Karten-Entity und echtes Schiff liegen exakt übereinander (kein Geisterkontakt!)
+    expect(distanceNm(e.lat, e.lon, ship.lat, ship.lon) * 1852).toBeLessThan(1)
+
+    const c = store.contacts.find((x) => x.entityId === e.id)
+    expect(c).toBeTruthy()
+    expect(c.source).toBe('visual')
+    expect(c.speed).toBe(0)
+    expect(c.state).toBe('damaged')
+    expect(distanceNm(c.lat, c.lon, ship.lat, ship.lon) * 1852).toBeLessThan(1)
+
+    // Schiff ist optisch genau in der Peilung des Kartenkontakts sichtbar
+    const seen = findTargetAtBearing(store, c.bearing, 2)
+    expect(seen).not.toBeNull()
+    expect(seen.ship.id).toBe(ship.id)
+
+    // Gestopptes Wrack erzeugt kein Schraubengeräusch im Horchraum
+    expect(acousticSources(store).some((s) => s.id === ship.id)).toBe(false)
+
+    // Spielstand-Reparatur: auseinander gelaufener alter Spielstand wird beim Laden geheilt
+    const snap = store.snapshot()
+    const savedInd = snap.entities.find((x) => x.id === e.id)
+    savedInd.lat += 0.5 // simuliert alten Bug-Spielstand mit weggelaufenem Container
+    savedInd.speed = 12
+    store.applyState(snap)
+    const healed = store.entities.find((x) => x.id === e.id)
+    expect(healed.speed).toBe(0)
+    expect(distanceNm(healed.lat, healed.lon, healed.ships[0].lat, healed.ships[0].lon)).toBeLessThan(0.001)
   })
 
   it('Rohr wird aus der Reserve nachgeladen', () => {

@@ -121,7 +121,10 @@ const tapeY = computed(() => (circular.value ? cy.value - radius.value + 26 : bi
 const tapeClip = computed(() => {
   if (circular.value) return { x: cx.value - radius.value * 0.8, w: radius.value * 1.6 }
   if (binocular.value) return { x: cx.value - span.value / 2, w: span.value }
-  return { x: 0, w: size.value.w }
+  // Auf der Brücke Platz für die Kopfzeile links und die Bedienelemente rechts freihalten
+  const left = 185
+  const right = 255
+  return { x: left, w: Math.max(0, size.value.w - left - right) }
 })
 
 // Geschütz
@@ -158,7 +161,7 @@ const milTicks = computed(() => Array.from({ length: 9 }, (_, i) => (i - 4) * (r
 // --- Steuerung ---------------------------------------------------------
 let drag = null
 function onPointerDown(ev) {
-  if (ev.button !== 0 || ev.target.closest('.controls')) return
+  if (!available.value || ev.button !== 0 || ev.target.closest('.controls, .unavailable, button, a, input')) return
   drag = { x: ev.clientX, y: ev.clientY }
   root.value.setPointerCapture(ev.pointerId)
 }
@@ -347,7 +350,9 @@ const unavailableText = computed(() => {
         <div class="label">Ziel im Fadenkreuz</div>
         <div class="target-type">{{ ident.type }}</div>
         <div class="mono small">{{ ident.tonsText }} · Masthöhe {{ ident.mastHeight.toFixed(0) }} m</div>
-        <div v-if="ident.state !== 'formation'" class="mono small text-amber">{{ ident.state === 'sinking' ? 'sinkt' : 'beschädigt' }}</div>
+        <div v-if="ident.state === 'sinking' || ident.state === 'damaged'" class="mono small text-amber">
+          {{ ident.state === 'sinking' ? 'sinkt' : 'beschädigt' }}
+        </div>
       </div>
 
       <!-- Bedienelemente -->
@@ -446,18 +451,19 @@ const unavailableText = computed(() => {
   backdrop-filter: blur(6px);
 }
 .readout {
-  position: absolute; padding: 8px 12px; background: rgba(6, 10, 14, 0.72); border: 1px solid rgba(51, 71, 90, 0.7);
-  border-radius: 3px; pointer-events: none;
+  position: absolute; padding: 8px 12px; background: rgba(14, 18, 19, 0.84); border: 1px solid var(--brass-dim);
+  border-radius: 3px; pointer-events: none; box-shadow: 0 3px 10px rgba(0, 0, 0, 0.6);
 }
 .top-left { top: 12px; left: 12px; }
 .bottom-left { bottom: 12px; left: 12px; }
-.big { font-size: 22px; color: var(--cyan); line-height: 1.1; }
+.big { font-size: 22px; color: var(--brass-bright); line-height: 1.1; }
 .big small { font-size: 11px; color: var(--muted); }
 .small { font-size: 11px; }
 .target-type { font-family: var(--font-label); font-weight: 700; font-size: 16px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--amber); }
 .controls {
   position: absolute; top: 12px; right: 12px; width: 230px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px;
-  background: rgba(10, 16, 22, 0.86); border: 1px solid var(--line-strong); border-radius: 3px; cursor: default;
+  background: rgba(18, 23, 24, 0.9); border: 1px solid var(--brass-dim); border-radius: 3px; cursor: default;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.65);
 }
 .controls .label { font-size: 10px; display: flex; justify-content: space-between; align-items: center; }
 .seg { display: grid; grid-template-columns: 1fr 1fr; gap: 3px; }

@@ -4,6 +4,7 @@ import { DEPTH, ordersFor, orderKnots, translateOrder } from '../engine/uboatSpe
 import { fireTorpedo, floodTube } from '../engine/TorpedoSystem.js'
 import { diveDelayForGun, fireDeckGun, freshDeckGun, GUN, manGun, unmanGun } from '../engine/DeckGun.js'
 import { PORTS } from '../data/ports.js'
+import { isLand, nearestSeaPoint } from '../data/coastline.js'
 import { distanceNm } from '../utils/geo.js'
 import { api } from '../services/api.js'
 
@@ -21,7 +22,7 @@ function freshTubes() {
   ]
 }
 
-export const TIME_SCALES = [0, 1, 10, 60, 500]
+export const TIME_SCALES = [0, 1, 10, 60, 500, 2000]
 
 export const useGameStore = defineStore('game', {
   state: () => ({
@@ -104,6 +105,9 @@ export const useGameStore = defineStore('game', {
       ownVisualRangeNm: 0, // so weit sieht der eigene Ausguck
       exposureRangeNm: 0, // aus dieser Entfernung wird das Boot gesichtet
       hydrophoneActive: false,
+      waterDepthMeters: 2000, // Atlas-Echolot: Wassertiefe (m)
+      underKeelMeters: 1995, // Wasser unter dem Kiel (m)
+      shallowWarning: 'none', // none | warn | danger
     },
     director: {
       nextId: 1,
@@ -122,6 +126,7 @@ export const useGameStore = defineStore('game', {
       alarm: 'none', // none | contact | alarm
       unreadRadio: 0,
       audioEnabled: true,
+      redLight: false, // Gefechts-/Nachtbeleuchtung (Rotlicht in der Zentrale)
       backend: 'unknown', // unknown | online | offline
       mapFocus: null, // { lat, lon } -> Karte zentriert darauf
       shake: null, // { at, strength } – Erschütterung durch Wasserbomben
@@ -211,16 +216,19 @@ export const useGameStore = defineStore('game', {
       this.orderDepth(DEPTH.alarm, 'alarm')
       this.addLog('ALAAARM! Fluten – Boot geht auf 40 m.', 'alarm')
       this.$audio?.alarm()
+      this.$audio?.voice?.('alarm_dive', { priority: 2 })
     },
     periscopeDepth() {
       this.orderDepth(DEPTH.periscope)
       this.addLog('Auf Sehrohrtiefe gehen (12 m).')
+      this.$audio?.voice?.('periscope_depth', { priority: 1 })
     },
     surface() {
       this.orderDepth(0)
       this.uboat.periscopeRaised = false
       this.ui.alarm = 'none'
       this.addLog('Auftauchen! Anblasen.')
+      this.$audio?.voice?.('surface', { priority: 1 })
     },
     togglePeriscope() {
       const d = this.uboat.depthMeters
@@ -229,6 +237,7 @@ export const useGameStore = defineStore('game', {
         return false
       }
       this.uboat.periscopeRaised = !this.uboat.periscopeRaised
+      if (this.uboat.periscopeRaised) this.$audio?.voice?.('periscope_up', { priority: 0 })
       return true
     },
     fireTorpedo() {
@@ -271,6 +280,7 @@ export const useGameStore = defineStore('game', {
       })
       if (this.ui.station !== 'radio') this.ui.unreadRadio++
       this.$audio?.morse()
+      if (msg.kind !== 'own') this.$audio?.voice?.('radio_incoming', { priority: 1, delayMs: 650 })
     },
     decryptMessage(id) {
       const m = this.radioLog.find((x) => x.id === id)
@@ -289,13 +299,41 @@ export const useGameStore = defineStore('game', {
     },
     applyState(state) {
       const audioEnabled = this.ui.audioEnabled
+      const redLight = this.ui.redLight
       const backend = this.ui.backend
       this.$reset()
       this.$patch(state)
       // Ältere Spielstände (vor M3) ohne Rohrstatus nachrüsten
       for (const t of this.uboat.tubes) if (!t.status) t.status = t.loaded ? 'loaded' : 'empty'
       this.uboat.deckGun ??= freshDeckGun()
+      // Ältere Spielstände reparieren: Boot an Land ins nächste freie Wasser setzen
+      if (isLand(this.uboat.lat, this.uboat.lon)) {
+        const sea = nearestSeaPoint(this.uboat.lat, this.uboat.lon)
+        this.uboat.lat = sea.lat
+        this.uboat.lon = sea.lon
+      }
+      // Abgekoppelte Einzelfahrer aus älteren Spielständen wieder mit ihrem echten Schiff synchronisieren
+      for (const e of this.entities) {
+        if (e.kind === 'independent' && e.ships?.length === 1) {
+          const s = e.ships[0]
+          if (s.state && s.state !== 'formation' && s.lat != null) {
+            e.lat = s.lat
+            e.lon = s.lon
+            e.course = s.course
+            e.speed = s.speed
+            const c = this.contacts.find((x) => x.entityId === e.id)
+            if (c && c.source === 'visual') {
+              c.lat = s.lat
+              c.lon = s.lon
+              c.course = s.course
+              c.speed = s.speed
+              c.state = s.state
+            }
+          }
+        }
+      }
       this.ui.audioEnabled = audioEnabled
+      this.ui.redLight = redLight
       this.ui.backend = backend
       this.campaign.timeScale = 1
     },
@@ -381,8 +419,9 @@ export const useGameStore = defineStore('game', {
       c.homePort = { name: base.name, lat: base.lat, lon: base.lon }
       c.timeScale = 1
       const u = this.uboat
+      const spawn = nearestSeaPoint(base.lat - 0.15, base.lon - 0.3)
       Object.assign(u, {
-        lat: base.lat - 0.15, lon: base.lon - 0.3, heading: 260, targetHeading: 260,
+        lat: spawn.lat, lon: spawn.lon, heading: 260, targetHeading: 260,
         speedKnots: 0, targetSpeedKnots: 0, telegraph: 'stop', depthMeters: 0, targetDepthMeters: 0,
         periscopeRaised: false, dieselPercent: 100, batteryPercent: 100, hullIntegrity: 100, floodingRate: 0,
         waypoints: [], track: [], lastTrackMs: Number.MIN_SAFE_INTEGER, tubes: freshTubes(), reserveTorpedoes: 9,
@@ -398,11 +437,13 @@ export const useGameStore = defineStore('game', {
       this.director.lastTransmission = null
       this.ui.alarm = 'none'
       this.addLog(`${c.boatName} läuft zur ${c.patrolNumber}. Feindfahrt aus ${base.name} aus.`)
+      this.$audio?.voice?.('new_patrol', { priority: 0 })
     },
     newGame() {
-      const { audioEnabled, backend } = this.ui
+      const { audioEnabled, redLight, backend } = this.ui
       this.$reset()
       this.ui.audioEnabled = audioEnabled
+      this.ui.redLight = redLight
       this.ui.backend = backend
       // Der AiDirector initialisiert Konvois & Befehle beim nächsten Tick.
     },

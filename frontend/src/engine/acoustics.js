@@ -39,6 +39,7 @@ export function acousticSources(store) {
       continue
     }
     const v = Math.max(0, pose.speed)
+    if (ship.state === 'damaged' && v < 0.2) continue // gestopptes, beschädigtes Schiff ohne Schraubengeräusch
     if (isEscortType(ship.type)) {
       push(ship.id, 'escort', pose.lat, pose.lon, pose.course, v, 0.15 + 0.035 * v, 2.5 + v * 0.25, 'Schnelle Schrauben – Kriegsschiff')
     } else {
@@ -60,20 +61,22 @@ export function ownNoise(store) {
 
 /**
  * Pegel im Hörstrahl des GHG (Halbwertsbreite ± 8°).
- * @returns {{ level: number, source: object|null }}
+ * @returns {{ level: number, source: object|null, count: number }}
  */
 export function beamReading(sources, trueBearing, beamHalf = 8) {
   let level = 0
   let best = null
   let bestPart = 0
+  let count = 0
   for (const s of sources) {
     const off = Math.abs(normalize180(s.bearing - trueBearing))
     const part = s.level * Math.exp(-((off / beamHalf) ** 2))
     level += part
+    if (part > 0.005) count++
     if (part > bestPart) {
       bestPart = part
       best = s
     }
   }
-  return { level, source: bestPart > 0.02 ? best : null }
+  return { level, source: best && (bestPart > 0.008 || level > 0.02) ? best : null, count }
 }

@@ -1,20 +1,56 @@
 :root {
-  --bg: #0d131a;
-  --bg-deep: #081017;
-  --panel: #111a23;
-  --panel-2: #16212c;
-  --line: #22303d;
-  --line-strong: #33475a;
-  --text: #c6d2dd;
-  --muted: #6b7f92;
-  --cyan: #38bdf8;
-  --cyan-dim: #1e6f93;
-  --amber: #f59e0b;
-  --amber-dim: #8a5a0c;
-  --red: #ef4444;
-  --green: #4ade80;
+  color-scheme: dark;
+  --in-oklab: ;
+  /* Typ VII C Zentrale – U-Boot-Stahlgrau, Messing-Patina & Radium-Instrumentenlicht */
+  --bg: #0e1213;
+  --bg-deep: #090c0d;
+  --panel: #151a1b;
+  --panel-2: #1d2426;
+  --line: #313b3d;
+  --line-strong: #526063;
+  --brass: #c89d54;
+  --brass-bright: #e6be72;
+  --brass-dim: #705528;
+  --text: #ddd7c7;
+  --muted: #96998f;
+  --cyan: #9ec7a6;
+  --cyan-dim: #4c7056;
+  --amber: #e5a93c;
+  --amber-dim: #855b14;
+  --red: #e05246;
+  --green: #74c476;
+  --bevel-light: rgba(230, 215, 185, 0.08);
+  --bevel-dark: rgba(0, 0, 0, 0.58);
   --font-label: 'Barlow Condensed', 'Arial Narrow', sans-serif;
   --font-mono: 'IBM Plex Mono', ui-monospace, Menlo, monospace;
+}
+
+@supports (background: linear-gradient(in oklab, white, black)) {
+  :root {
+    --in-oklab: in oklab;
+  }
+}
+
+/* Gefechts- / Nachtbeleuchtung (Rotlicht in der Zentrale) */
+[data-lighting="red"] {
+  --bg: #120707;
+  --bg-deep: #0b0404;
+  --panel: #1a0b0b;
+  --panel-2: #241010;
+  --line: #472020;
+  --line-strong: #6e3030;
+  --brass: #c9684b;
+  --brass-bright: #f08c67;
+  --brass-dim: #6e2e20;
+  --text: #f2c4ba;
+  --muted: #b87a70;
+  --cyan: #f08a6c;
+  --cyan-dim: #8a3a2a;
+  --amber: #f59c56;
+  --amber-dim: #8a4319;
+  --red: #ff5c4d;
+  --green: #d9825b;
+  --bevel-light: rgba(255, 130, 100, 0.1);
 }
 
 html, body, #app {
@@ -34,45 +70,92 @@ body {
 .label {
   font-family: var(--font-label);
   text-transform: uppercase;
-  letter-spacing: 0.12em;
+  letter-spacing: 0.13em;
   font-size: 11px;
   color: var(--muted);
 }
 
-.mono { font-family: var(--font-mono); }
+.mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
 .text-cyan { color: var(--cyan); }
 .text-amber { color: var(--amber); }
+.text-brass { color: var(--brass-bright); }
 .text-red { color: var(--red); }
+.text-green { color: var(--green); }
 .text-muted { color: var(--muted); }
 
+/* Genietete Stahl-Instrumententafeln */
 .panel {
-  background: var(--panel);
-  border: 1px solid var(--line);
+  background:
+    linear-gradient(180deg var(--in-oklab), var(--panel-2) 0%, var(--panel) 32%, color-mix(in oklab, var(--panel), black 12%) 100%);
+  border: 1px solid var(--line-strong);
   border-radius: 3px;
+  box-shadow:
+    inset 0 1px 0 var(--bevel-light),
+    inset 0 -1px 0 var(--bevel-dark),
+    0 2px 6px rgba(0, 0, 0, 0.45);
 }
 
 .panel-title {
+  position: relative;
   font-family: var(--font-label);
   font-weight: 700;
   text-transform: uppercase;
-  letter-spacing: 0.16em;
+  letter-spacing: 0.18em;
   font-size: 12px;
-  color: var(--muted);
-  padding: 8px 12px 6px;
+  color: var(--brass-bright);
+  padding: 7px 12px 6px;
+  background: linear-gradient(180deg var(--in-oklab), rgba(200, 157, 84, 0.11), rgba(0, 0, 0, 0.24));
   border-bottom: 1px solid var(--line);
   display: flex;
   align-items: center;
   justify-content: space-between;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
 }
 
-/* Quasar-Anpassungen an das Nacht-Interface */
+/* Messing-Schraubenköpfe an den Tafeltiteln */
+.panel-title::before,
+.panel-title::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  transform: translateY(-50%);
+  background: radial-gradient(circle at 35% 35%, var(--brass-bright), var(--brass-dim));
+  box-shadow: 0 1px 1px rgba(0, 0, 0, 0.8);
+  pointer-events: none;
+}
+.panel-title::before { left: 4px; }
+.panel-title::after { right: 4px; }
+.panel-title > :first-child { padding-left: 4px; }
+.panel-title > :last-child { padding-right: 4px; }
+
+/* Quasar-Anpassungen an das Zentrale-Interface */
 .q-btn { font-family: var(--font-label); letter-spacing: 0.08em; }
-.q-notification { font-family: var(--font-mono); font-size: 12px; border-radius: 3px; }
-.q-dialog__inner > .q-card { background: var(--panel); border: 1px solid var(--line-strong); }
+.q-notification {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  border-radius: 2px;
+  border: 1px solid var(--brass-dim);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.65);
+}
+.q-dialog__inner > .q-card {
+  background: linear-gradient(180deg var(--in-oklab), var(--panel-2), var(--panel));
+  border: 1px solid var(--brass-dim);
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.8), inset 0 1px 0 var(--bevel-light);
+}
 
 ::-webkit-scrollbar { width: 8px; height: 8px; }
 ::-webkit-scrollbar-track { background: var(--bg-deep); }
-::-webkit-scrollbar-thumb { background: var(--line-strong); border-radius: 4px; }
+::-webkit-scrollbar-thumb { background: var(--line-strong); border-radius: 3px; border: 1px solid var(--bg-deep); }
+::-webkit-scrollbar-thumb:hover { background: var(--brass-dim); }
 
-/* Meldungen über der Kommandoleiste halten */
-.q-notifications__list--bottom { bottom: 64px !important; }
+/* Meldungen über dem Kommandanten-Pult halten */
+.q-notifications__list--bottom { bottom: 72px !important; }
+
+@media (forced-colors: active) {
+  .panel { border: 1px solid ButtonBorder; box-shadow: none; }
+  .panel-title { border-bottom: 1px solid ButtonBorder; }
+  button[aria-pressed="true"] { outline: 2px solid Highlight; }
+}

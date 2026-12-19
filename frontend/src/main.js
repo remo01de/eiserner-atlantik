@@ -25,9 +25,23 @@ const app = createApp(App).use(pinia)
 // Geräusche zu Simulationsereignissen
 const store = useGameStore(pinia)
 const dist = (p) => distanceNm(store.uboat.lat, store.uboat.lon, p.lat, p.lon) * 1852
-on('torpedoLaunch', () => audio.torpedoLaunch())
-on('explosion', (p) => audio.explosion(dist(p), store.isSubmerged))
-on('dud', (p) => audio.dud(dist(p), store.isSubmerged))
+on('torpedoLaunch', () => {
+  audio.torpedoLaunch()
+  audio.voice('torpedo_launch', { priority: 1 })
+})
+on('explosion', (p) => {
+  const d = dist(p)
+  audio.explosion(d, store.isSubmerged)
+  audio.voice('torpedo_hit', { priority: 1, delayMs: Math.min(1800, (d / (store.isSubmerged ? 1500 : 340)) * 1000 + 350) })
+})
+on('dud', (p) => {
+  const d = dist(p)
+  audio.dud(d, store.isSubmerged)
+  audio.voice('torpedo_dud', { priority: 1, delayMs: Math.min(1800, (d / (store.isSubmerged ? 1500 : 340)) * 1000 + 350) })
+})
+on('shipSunk', () => {
+  audio.voice('ship_sunk', { priority: 2, delayMs: 600 })
+})
 on('asdicPing', (p) => {
   const d = dist(p)
   // Pings sind getaucht durch den Rumpf zu hören, solange das Geleitboot nah genug ist
@@ -36,7 +50,10 @@ on('asdicPing', (p) => {
 on('depthCharge', (p) => audio.depthCharge(p.distance))
 on('shellSplash', () => audio.shell(false))
 on('shellHit', () => audio.shell(true))
-on('deckGunFire', () => audio.deckGunFire())
+on('deckGunFire', () => {
+  audio.deckGunFire()
+  audio.voice('gun_fire', { priority: 0 })
+})
 on('shellImpact', (p) => audio.shellImpact(dist(p), p.hit))
 
 app

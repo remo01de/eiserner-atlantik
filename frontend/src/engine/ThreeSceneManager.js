@@ -8,6 +8,7 @@ import { allShips } from './shipPositions.js'
 import { on } from './events.js'
 import { createOcean, setOceanWaves } from './three/ocean.js'
 import { createSky, skyColors } from './three/sky.js'
+import { CoastTerrain } from './three/coastTerrain.js'
 import { buildShipModel, disposeShipModel } from './three/shipModels.js'
 import { EffectsManager, ShipFire, TorpedoWake } from './three/effects.js'
 import { PERIOD, waveHeightAt, waveParams, waveSlopeAt } from './three/waves.js'
@@ -46,6 +47,7 @@ class ThreeSceneManager {
     scene.add(this.sky.mesh, this.sky.stars)
     this.ocean = createOcean()
     scene.add(this.ocean.mesh)
+    this.coast = new CoastTerrain(scene)
 
     this.sun = new THREE.DirectionalLight(0xffffff, 2)
     scene.add(this.sun, this.sun.target)
@@ -211,6 +213,9 @@ class ThreeSceneManager {
     }
     this.hemi.intensity = 0.15 + 1.0 * colors.daylight
     this.hemi.color.copy(colors.horizon).lerp(new THREE.Color(0xffffff), 0.3)
+
+    // --- Küste / Land ----------------------------------------------------
+    this.coast.update(u.lat, u.lon, (lat, lon) => this.toLocal(lat, lon))
 
     // --- Schiffe ---------------------------------------------------------
     const seen = new Set()

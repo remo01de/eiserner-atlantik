@@ -1,0 +1,21 @@
+// Häfen und Orientierungspunkte auf der Seekarte.
+export const PORTS = [
+  { name: 'Lorient', lat: 47.74, lon: -3.37, side: 'axis', base: true },
+  { name: 'Brest', lat: 48.38, lon: -4.49, side: 'axis', base: true },
+  { name: 'St. Nazaire', lat: 47.27, lon: -2.2, side: 'axis', base: true },
+  { name: 'La Pallice', lat: 46.16, lon: -1.22, side: 'axis', base: true },
+  { name: 'Bordeaux', lat: 44.84, lon: -0.58, side: 'axis', base: true },
+  { name: 'Wilhelmshaven', lat: 53.52, lon: 8.13, side: 'axis', base: true },
+  { name: 'Kiel', lat: 54.32, lon: 10.14, side: 'axis', base: true },
+  { name: 'Bergen', lat: 60.39, lon: 5.32, side: 'axis', base: true },
+  { name: 'Trondheim', lat: 63.43, lon: 10.39, side: 'axis', base: true },
+  { name: 'Liverpool', lat: 53.41, lon: -3.0, side: 'allied' },
+  { name: 'Glasgow', lat: 55.86, lon: -4.25, side: 'allied' },
+  { name: 'Londonderry', lat: 55.0, lon: -7.32, side: 'allied' },
+  { name: 'Scapa Flow', lat: 58.9, lon: -3.1, side: 'allied' },
+  { name: 'Reykjavík', lat: 64.15, lon: -21.94, side: 'allied' },
+  { name: 'Plymouth', lat: 50.37, lon: -4.14, side: 'allied' },
+  { name: 'Halifax', lat: 44.65, lon: -63.57, side: 'allied' },
+  { name: 'St. John’s', lat: 47.56, lon: -52.71, side: 'allied' },
+  { name: 'Gibraltar', lat: 36.14, lon: -5.35, side: 'allied' },
+]

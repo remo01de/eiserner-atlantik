@@ -1,0 +1,217 @@
+:root {
+  color-scheme: dark;
+  --in-oklab: ;
+  /* Touch-Mindestgröße für Tablet-Fingerbedienung (über WCAG 2.5.5 44 px) */
+  --target-size: 48px;
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+
+  /* Typ VII C Zentrale – U-Boot-Stahlgrau, Messing-Patina & Radium-Instrumentenlicht */
+  --bg: #0e1213;
+  --bg-deep: #090c0d;
+  --panel: #151a1b;
+  --panel-2: #1d2426;
+  --line: #313b3d;
+  --line-strong: #526063;
+  --brass: #c89d54;
+  --brass-bright: #e6be72;
+  --brass-dim: #705528;
+  --text: #e3ddd0;
+  --muted: #9da096;
+  --cyan: #9ec7a6;
+  --cyan-dim: #4c7056;
+  --amber: #e5a93c;
+  --amber-dim: #855b14;
+  --red: #e05246;
+  --green: #74c476;
+  --bevel-light: rgba(230, 215, 185, 0.09);
+  --bevel-dark: rgba(0, 0, 0, 0.58);
+  --font-label: 'Barlow Condensed', 'Arial Narrow', sans-serif;
+  --font-mono: 'IBM Plex Mono', ui-monospace, Menlo, monospace;
+}
+
+@supports (background: linear-gradient(in oklab, white, black)) {
+  :root {
+    --in-oklab: in oklab;
+  }
+}
+
+/* Registrierte Custom Property für scroll-gesteuerte Schubladen-Blende (top-level/unscoped) */
+@supports (animation-timeline: scroll()) {
+  @property --drawer-backdrop {
+    syntax: '<number>';
+    inherits: true;
+    initial-value: 0;
+  }
+}
+
+/* Gefechts- / Nachtbeleuchtung (Rotlicht in der Zentrale) */
+[data-lighting="red"] {
+  --bg: #120707;
+  --bg-deep: #0b0404;
+  --panel: #1a0b0b;
+  --panel-2: #241010;
+  --line: #472020;
+  --line-strong: #6e3030;
+  --brass: #c9684b;
+  --brass-bright: #f08c67;
+  --brass-dim: #6e2e20;
+  --text: #f2c4ba;
+  --muted: #b87a70;
+  --cyan: #f08a6c;
+  --cyan-dim: #8a3a2a;
+  --amber: #f59c56;
+  --amber-dim: #8a4319;
+  --red: #ff5c4d;
+  --green: #d9825b;
+  --bevel-light: rgba(255, 130, 100, 0.1);
+}
+
+*, *::before, *::after {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html, body, #app {
+  height: 100%;
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  overflow: hidden;
+  overscroll-behavior: none;
+  touch-action: manipulation;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+input, textarea {
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+body {
+  font-family: var(--font-mono);
+  font-size: 14px;
+  -webkit-font-smoothing: antialiased;
+  overflow-wrap: break-word;
+}
+
+h1, h2, h3 {
+  text-wrap: balance;
+}
+
+p, li {
+  text-wrap: pretty;
+}
+
+:where(button, [role="button"]) {
+  touch-action: manipulation;
+}
+
+.label {
+  font-family: var(--font-label);
+  text-transform: uppercase;
+  letter-spacing: 0.13em;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+.text-cyan { color: var(--cyan); }
+.text-amber { color: var(--amber); }
+.text-brass { color: var(--brass-bright); }
+.text-red { color: var(--red); }
+.text-green { color: var(--green); }
+.text-muted { color: var(--muted); }
+
+/* Genietete Stahl-Instrumententafeln */
+.panel {
+  background:
+    linear-gradient(180deg var(--in-oklab), var(--panel-2) 0%, var(--panel) 32%, color-mix(in oklab, var(--panel), black 12%) 100%);
+  border: 1px solid var(--line-strong);
+  border-radius: 5px;
+  box-shadow:
+    inset 0 1px 0 var(--bevel-light),
+    inset 0 -1px 0 var(--bevel-dark),
+    0 3px 10px rgba(0, 0, 0, 0.45);
+}
+
+.panel-title {
+  position: relative;
+  font-family: var(--font-label);
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.16em;
+  font-size: 13px;
+  color: var(--brass-bright);
+  padding: 9px 14px 8px;
+  background: linear-gradient(180deg var(--in-oklab), rgba(200, 157, 84, 0.12), rgba(0, 0, 0, 0.24));
+  border-bottom: 1px solid var(--line);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
+}
+
+.panel-title::before,
+.panel-title::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  transform: translateY(-50%);
+  background: radial-gradient(circle at 35% 35%, var(--brass-bright), var(--brass-dim));
+  box-shadow: 0 1px 1px rgba(0, 0, 0, 0.8);
+  pointer-events: none;
+}
+.panel-title::before { left: 5px; }
+.panel-title::after { right: 5px; }
+.panel-title > :first-child { padding-left: 6px; }
+.panel-title > :last-child { padding-right: 6px; }
+
+/* Quasar-Anpassungen an das Tablet-Interface */
+.q-btn {
+  font-family: var(--font-label);
+  letter-spacing: 0.08em;
+  min-height: 44px;
+}
+.q-slider__thumb {
+  transform: scale(1.35);
+}
+.q-notification {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  border-radius: 4px;
+  border: 1px solid var(--brass-dim);
+  box-shadow: 0 6px 22px rgba(0, 0, 0, 0.72);
+}
+.q-notifications__list--top {
+  top: calc(64px + var(--safe-top)) !important;
+}
+.q-dialog__inner > .q-card {
+  background: linear-gradient(180deg var(--in-oklab), var(--panel-2), var(--panel));
+  border: 1px solid var(--brass-dim);
+  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.85), inset 0 1px 0 var(--bevel-light);
+}
+
+/* Scrollbars dezent für Touch-Listen */
+::-webkit-scrollbar { width: 6px; height: 6px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--line-strong); border-radius: 3px; }
+
+/* Taktiles Press-Feedback auf Touchscreens */
+.touch-btn:active:not(:disabled) {
+  transform: scale(0.96);
+  filter: brightness(1.12);
+}
+
+@media (forced-colors: active) {
+  .panel { border: 1px solid ButtonBorder; box-shadow: none; }
+  .panel-title { border-bottom: 1px solid ButtonBorder; }
+  button[aria-pressed="true"] { outline: 2px solid Highlight; }
+}

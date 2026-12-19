@@ -1,3 +1,5 @@
+import { bearingDeg, distanceNm } from './geo.js'
+
 const pad = (n, l = 2) => String(n).padStart(l, '0')
 
 export function formatDate(ms) {
@@ -31,6 +33,7 @@ export function formatDuration(hours) {
 }
 
 export function formatCourse(deg) {
+  if (!Number.isFinite(deg)) return '–'
   return `${pad(Math.round(((deg % 360) + 360) % 360) % 360, 3)}°`
 }
 
@@ -48,4 +51,24 @@ export function formatLatLon(lat, lon) {
 
 export function formatBrt(brt) {
   return `${Math.round(brt).toLocaleString('de-DE')} BRT`
+}
+
+export function contactIcon(c) {
+  return c.source === 'hydrophone' || c.lat == null || c.lon == null ? 'hearing' : 'visibility'
+}
+
+export function formatContactLine(c, uboat) {
+  if (c.source === 'hydrophone' && !c.lost) return `Horchpeilung ${formatCourse(c.bearing)}`
+  if (c.lat == null || c.lon == null || !Number.isFinite(c.lat) || !Number.isFinite(c.lon)) {
+    return Number.isFinite(c.bearing) ? `Letzte Horchpeilung ${formatCourse(c.bearing)}` : 'Letzte Peilung unbekannt'
+  }
+  const d = distanceNm(uboat.lat, uboat.lon, c.lat, c.lon)
+  const b = bearingDeg(uboat.lat, uboat.lon, c.lat, c.lon)
+  const motion = !Number.isFinite(c.speed)
+    ? 'Kurs/Fahrt unbekannt'
+    : c.speed < 0.2
+      ? 'gestoppt'
+      : `Kurs ${formatCourse(c.course)} · ${Number(c.speed).toFixed(1).replace(/\.0$/, '')} kn`
+  const state = c.state === 'sinking' ? ' · sinkt' : c.state === 'damaged' ? ' · beschädigt' : ''
+  return `${formatCourse(b)} · ${d.toFixed(1)} sm · ${motion}${state}`
 }

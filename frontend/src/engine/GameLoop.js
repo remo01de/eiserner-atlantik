@@ -63,12 +63,20 @@ export class GameLoop {
       if (this.sensorAccumulator >= SENSOR_INTERVAL) {
         this.sensorAccumulator = 0
         const { newContact } = updateSensors(store)
+        const activeThreat =
+          store.director.combat ||
+          store.uboat.diveMode === 'alarm' ||
+          store.entities.some(
+            (e) => e.kind === 'convoy' && e.escorts.some((esc) => esc.aiState === 'ATTACK' || esc.aiState === 'INVESTIGATE'),
+          )
         if (newContact) {
           // Automatische Rückstufung des Zeitraffers bei Feindberührung
           if (store.campaign.timeScale > 1) store.campaign.timeScale = 1
           if (store.ui.alarm === 'none') store.ui.alarm = 'contact'
           store.$audio?.contact()
           remaining = Math.min(remaining, 0) // Rest dieses Frames verwerfen
+        } else if (store.ui.alarm === 'alarm' && !activeThreat && !store.campaign.gameOver) {
+          store.ui.alarm = store.contacts.some((c) => !c.lost) ? 'contact' : 'none'
         } else if (store.ui.alarm === 'contact' && !store.contacts.some((c) => !c.lost)) {
           store.ui.alarm = 'none'
         }

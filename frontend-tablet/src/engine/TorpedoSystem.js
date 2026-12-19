@@ -1,0 +1,394 @@
+// Torpedorohre, Vorhaltrechner (TVhRe) mit Koppelrechnung und Torpedoballistik.
+import { angleDiff, bearingDeg, distanceNm, DEG, METERS_PER_NM, movePosition, normalize180, normalize360, toLocalNm } from '../utils/geo.js'
+import { firingSolution, TORPEDO_SPECS } from '../utils/ballistics.js'
+import { shipDimensions } from '../data/ships.js'
+import { isLand } from '../data/coastline.js'
+import { DEPTH } from './uboatSpecs.js'
+import { allShips } from './shipPositions.js'
+import { applyTorpedoHit } from './DamageSystem.js'
+import { emit } from './events.js'
+
+export const TUBE_FLOOD_MS = 20 * 1000
+export const RELOAD_MS = { bow: 15 * 60 * 1000, stern: 25 * 60 * 1000 }
+export const MAX_GYRO = 90
+const ARMING_DISTANCE_M = 300
+const DUD_RATE = { G7a: 0.08, G7e: 0.15 } // Torpedokrise 1940/41 lässt grüßen
+const TURN_RATE = 12 // °/s nach dem Ausstoß
+const LAUNCH_OFFSET_M = 35 // Geradeauslauf vor dem Eindrehen
+const TUBE_NAMES = ['I', 'II', 'III', 'IV', 'V']
+const KN_TO_MPS = METERS_PER_NM / 3600
+
+export const tubeName = (id) => TUBE_NAMES[id - 1] ?? String(id)
+
+// ---------------------------------------------------------------------------
+// Rohre
+// ---------------------------------------------------------------------------
+
+export function selectedTube(store) {
+  return store.uboat.tubes.find((t) => t.id === store.uboat.tdc.selectedTube)
+}
+
+export function floodTube(store, id) {
+  const t = store.uboat.tubes.find((x) => x.id === id)
+  if (!t || t.status !== 'loaded') return false
+  t.status = 'flooding'
+  t.readyAtMs = store.campaign.worldTimeMs + TUBE_FLOOD_MS
+  store.addLog(`Rohr ${tubeName(id)} bewässern.`)
+  store.$audio?.voice?.('tube_flood', { priority: 0 })
+  return true
+}
+
+function updateTubes(store) {
+  const now = store.campaign.worldTimeMs
+  for (const t of store.uboat.tubes) {
+    if (t.status === 'flooding' && now >= t.readyAtMs) {
+      t.status = 'ready'
+      store.addLog(`Rohr ${tubeName(t.id)} klar.`)
+      store.$audio?.voice?.('tube_ready', { priority: 0 })
+    } else if (t.status === 'empty' && store.uboat.reserveTorpedoes > 0 && !t.reloadAtMs) {
+      t.reloadAtMs = now + RELOAD_MS[t.location]
+      t.status = 'reloading'
+      store.uboat.reserveTorpedoes--
+    } else if (t.status === 'reloading' && now >= t.reloadAtMs) {
+      t.status = 'loaded'
+      t.loaded = true
+      t.reloadAtMs = null
+      store.addLog(`Rohr ${tubeName(t.id)} nachgeladen.`)
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Vorhaltrechner
+// ---------------------------------------------------------------------------
+
+/** Geschätzte Zielposition jetzt (Koppelrechnung aus der letzten Eingabe). */
+export function tdcTargetEstimate(store) {
+  const tdc = store.uboat.tdc
+  if (!tdc.hasData) return null
+  const hours = (store.campaign.worldTimeMs - tdc.inputTimeMs) / 3600000
+  return movePosition(tdc.anchorLat, tdc.anchorLon, tdc.targetCourse, tdc.targetSpeedKnots * hours)
+}
+
+/** Neue Ankerposition aus Peilung und Entfernung vom eigenen Boot. */
+function setAnchor(store, trueBearing, rangeMeters) {
+  const tdc = store.uboat.tdc
+  const p = movePosition(store.uboat.lat, store.uboat.lon, trueBearing, rangeMeters / METERS_PER_NM)
+  tdc.anchorLat = p.lat
+  tdc.anchorLon = p.lon
+  tdc.inputTimeMs = store.campaign.worldTimeMs
+  tdc.hasData = true
+}
+
+/** Peilung (und optional Entfernung) von der Optik übernehmen. */
+export function tdcTakeOptics(store, trueBearing, rangeMeters) {
+  const tdc = store.uboat.tdc
+  setAnchor(store, trueBearing, rangeMeters ?? tdc.targetRangeMeters)
+  updateTdc(store)
+}
+
+/** Einzelnen Wert am Rechner einstellen; die Koppelrechnung läuft vom aktuellen Schätzort weiter. */
+export function tdcSetValue(store, field, value) {
+  const tdc = store.uboat.tdc
+  if (tdc.hasData) {
+    const est = tdcTargetEstimate(store)
+    tdc.anchorLat = est.lat
+    tdc.anchorLon = est.lon
+    tdc.inputTimeMs = store.campaign.worldTimeMs
+  }
+  if (field === 'targetRangeMeters') {
+    tdc.targetRangeMeters = value
+    // Ohne Peilung nur vormerken – der Anker entsteht erst mit der Übernahme von der Optik
+    if (!tdc.hasData) return
+    setAnchor(store, bearingDeg(store.uboat.lat, store.uboat.lon, tdc.anchorLat, tdc.anchorLon), value)
+  } else if (field === 'targetCourse') {
+    tdc.targetCourse = normalize360(value)
+  } else if (field === 'targetSpeedKnots') {
+    tdc.targetSpeedKnots = Math.max(0, value)
+  }
+  updateTdc(store)
+}
+
+/** Hilfe: exakte Zieldaten eines erfassten Schiffs einspeisen. */
+export function tdcAutoFill(store, target) {
+  const tdc = store.uboat.tdc
+  tdc.targetCourse = normalize360(target.pose.course)
+  tdc.targetSpeedKnots = Math.round(target.pose.speed * 10) / 10
+  tdc.anchorLat = target.pose.lat
+  tdc.anchorLon = target.pose.lon
+  tdc.inputTimeMs = store.campaign.worldTimeMs
+  tdc.hasData = true
+  updateTdc(store)
+}
+
+export function tdcClear(store) {
+  const tdc = store.uboat.tdc
+  tdc.hasData = false
+  tdc.solution = null
+  tdc.calculatedGyroAngle = 0
+}
+
+/** Lage nach dem Ausstoß: Torpedo läuft 35 m geradeaus und dreht dann mit TURN_RATE auf den Schusswinkel. */
+function turnEndPoint(launchHeading, aim, speedMps) {
+  const d = normalize180(aim - launchHeading)
+  const th = Math.abs(d) * DEG
+  const r = speedMps / (TURN_RATE * DEG)
+  const fwd = LAUNCH_OFFSET_M + r * Math.sin(th)
+  const right = Math.sign(d) * r * (1 - Math.cos(th))
+  const h = launchHeading * DEG
+  return {
+    x: fwd * Math.sin(h) + right * Math.cos(h),
+    y: fwd * Math.cos(h) - right * Math.sin(h),
+    time: Math.abs(d) / TURN_RATE + LAUNCH_OFFSET_M / speedMps,
+    arc: LAUNCH_OFFSET_M + r * th,
+  }
+}
+
+/**
+ * Schusslösung mit Rohrparallaxe: Der Drehkreis versetzt den Torpedo vor dem Geradeauslauf.
+ * Iteriert: Schusswinkel → Drehende → Sinussatz-Lösung ab dort → neuer Schusswinkel.
+ */
+export function solveWithTurn({ own, target, launchHeading, targetCourse, targetSpeedKnots, spec }) {
+  const vP = spec.speedKnots * KN_TO_MPS
+  const rel = toLocalNm(own.lat, own.lon, target.lat, target.lon)
+  const T0 = { x: rel.x * METERS_PER_NM, y: rel.y * METERS_PER_NM }
+  const vT = targetSpeedKnots * KN_TO_MPS
+  const vx = vT * Math.sin(targetCourse * DEG)
+  const vy = vT * Math.cos(targetCourse * DEG)
+  let aim = normalize360((Math.atan2(T0.x, T0.y) / DEG))
+  let sol = null
+  for (let i = 0; i < 6; i++) {
+    const P = turnEndPoint(launchHeading, aim, vP)
+    const dx = T0.x + vx * P.time - P.x
+    const dy = T0.y + vy * P.time - P.y
+    sol = firingSolution({
+      ownHeading: launchHeading,
+      trueBearing: normalize360(Math.atan2(dx, dy) / DEG),
+      rangeMeters: Math.hypot(dx, dy),
+      targetCourse,
+      targetSpeedKnots,
+      torpedoSpeedKnots: spec.speedKnots,
+      torpedoRangeMeters: spec.rangeMeters - P.arc,
+    })
+    if (sol.aimBearing == null) return sol
+    const converged = Math.abs(normalize180(sol.aimBearing - aim)) < 0.01
+    aim = sol.aimBearing
+    if (converged) break
+  }
+  const P = turnEndPoint(launchHeading, aim, vP)
+  return {
+    ...sol,
+    // Lagewinkel bleibt der vom Boot aus gemessene
+    aob: firingSolution({ ownHeading: launchHeading, trueBearing: normalize360(Math.atan2(T0.x, T0.y) / DEG), rangeMeters: Math.hypot(T0.x, T0.y), targetCourse, targetSpeedKnots, torpedoSpeedKnots: spec.speedKnots }).aob,
+    aimBearing: aim,
+    gyroAngle: normalize180(aim - launchHeading),
+    runTimeSeconds: (sol.runTimeSeconds ?? 0) + P.time,
+    runDistanceMeters: (sol.runDistanceMeters ?? 0) + P.arc,
+  }
+}
+
+/** Schusslösung für das gewählte Rohr laufend nachführen. */
+export function updateTdc(store) {
+  const u = store.uboat
+  const tdc = u.tdc
+  const tube = selectedTube(store)
+  if (!tdc.hasData || !tube) {
+    tdc.solution = null
+    tdc.calculatedGyroAngle = 0
+    return
+  }
+  const est = tdcTargetEstimate(store)
+  const rangeM = distanceNm(u.lat, u.lon, est.lat, est.lon) * METERS_PER_NM
+  const brg = bearingDeg(u.lat, u.lon, est.lat, est.lon)
+  tdc.targetBearing = brg
+  tdc.targetRangeMeters = Math.round(rangeM)
+  const spec = TORPEDO_SPECS[tube.type]
+  const launchHeading = tube.location === 'stern' ? normalize360(u.heading + 180) : u.heading
+  const sol = solveWithTurn({
+    own: { lat: u.lat, lon: u.lon },
+    target: est,
+    launchHeading,
+    targetCourse: tdc.targetCourse,
+    targetSpeedKnots: tdc.targetSpeedKnots,
+    spec,
+  })
+  if (sol.valid && Math.abs(sol.gyroAngle) > MAX_GYRO) {
+    sol.valid = false
+    sol.reason = `Schusswinkel ${Math.round(sol.gyroAngle)}° – Boot andrehen`
+  }
+  tdc.solution = {
+    valid: sol.valid,
+    reason: sol.reason,
+    aob: sol.aob,
+    gyroAngle: sol.gyroAngle ?? 0,
+    aimBearing: sol.aimBearing ?? brg,
+    runTimeSeconds: sol.runTimeSeconds ?? 0,
+    runDistanceMeters: sol.runDistanceMeters ?? 0,
+  }
+  tdc.calculatedGyroAngle = Math.round((sol.gyroAngle ?? 0) * 10) / 10
+}
+
+// ---------------------------------------------------------------------------
+// Schießen
+// ---------------------------------------------------------------------------
+
+/** @returns {{ ok: boolean, message: string }} */
+export function fireTorpedo(store) {
+  const u = store.uboat
+  const tube = selectedTube(store)
+  const name = tubeName(u.tdc.selectedTube)
+  const fail = (message) => {
+    store.addLog(message, 'warn')
+    return { ok: false, message }
+  }
+  if (store.campaign.gameOver) return fail('Boot verloren.')
+  if (u.depthMeters > DEPTH.periscopeMax + 1) return fail(`Zu tief zum Schießen (${Math.round(u.depthMeters)} m).`)
+  if (!tube) return fail('Kein Rohr gewählt.')
+  if (tube.status === 'loaded') return fail(`Rohr ${name} ist nicht bewässert.`)
+  if (tube.status === 'flooding') return fail(`Rohr ${name} wird noch bewässert.`)
+  if (tube.status !== 'ready') return fail(`Rohr ${name} ist leer.`)
+
+  updateTdc(store)
+  const sol = u.tdc.solution
+  const stern = tube.location === 'stern'
+  const launchHeading = stern ? normalize360(u.heading + 180) : u.heading
+  const aim = sol?.valid ? sol.aimBearing : launchHeading
+  const spec = TORPEDO_SPECS[tube.type]
+  const start = { lat: u.lat, lon: u.lon }
+
+  const torpedo = {
+    id: store.nextId('t'),
+    kind: 'torpedo',
+    type: tube.type,
+    tube: tube.id,
+    lat: start.lat,
+    lon: start.lon,
+    startLat: start.lat,
+    startLon: start.lon,
+    heading: launchHeading,
+    targetHeading: aim,
+    speed: spec.speedKnots,
+    depth: tube.depth,
+    runMeters: 0,
+    maxRange: spec.rangeMeters,
+    expectedRunSeconds: sol?.valid ? sol.runTimeSeconds : null,
+    launchedMs: store.campaign.worldTimeMs,
+    wake: spec.wake,
+  }
+  store.entities.push(torpedo)
+  tube.status = 'empty'
+  tube.loaded = false
+  tube.reloadAtMs = null
+
+  const gyro = normalize180(aim - launchHeading)
+  const runText = sol?.valid ? ` Laufzeit ${Math.round(sol.runTimeSeconds)} s.` : ' Ohne Schusslösung (Geradeauslauf).'
+  store.addLog(`Rohr ${name} – los! ${tube.type}, Schusswinkel ${gyro >= 0 ? '+' : ''}${gyro.toFixed(1)}°, Tiefe ${tube.depth} m.${runText}`, 'alarm')
+  emit('torpedoLaunch', { id: torpedo.id, stern })
+
+  // Nächstes klares Rohr gleicher Seite automatisch wählen
+  const next = u.tubes.find((t) => t.status === 'ready' && t.location === tube.location) ?? u.tubes.find((t) => t.status === 'ready')
+  if (next) u.tdc.selectedTube = next.id
+  updateTdc(store)
+  return { ok: true, message: `Rohr ${name} los` }
+}
+
+// ---------------------------------------------------------------------------
+// Torpedolauf
+// ---------------------------------------------------------------------------
+
+function endTorpedo(store, t) {
+  t.done = true
+}
+
+/** Trifft das Segment p0→p1 (lokale m, Nord/Ost) den Rumpf? Liefert Bruchteil 0..1 oder null. */
+function segmentHitsHull(p0, p1, pose, dims, own) {
+  const c = toLocalNm(own.lat, own.lon, pose.lat, pose.lon)
+  const cx = c.x * METERS_PER_NM
+  const cy = c.y * METERS_PER_NM
+  const h = pose.course * DEG
+  const fx = Math.sin(h) // Bugrichtung
+  const fy = Math.cos(h)
+  const steps = Math.max(1, Math.ceil(Math.hypot(p1.x - p0.x, p1.y - p0.y) / 4))
+  for (let i = 0; i <= steps; i++) {
+    const k = i / steps
+    const x = p0.x + (p1.x - p0.x) * k - cx
+    const y = p0.y + (p1.y - p0.y) * k - cy
+    const along = x * fx + y * fy
+    const across = x * fy - y * fx
+    // Rumpf vorne und achtern verjüngt
+    const halfL = dims.length / 2
+    if (Math.abs(along) > halfL) continue
+    const taper = Math.abs(along) > halfL * 0.6 ? 1 - (Math.abs(along) - halfL * 0.6) / (halfL * 0.4) * 0.8 : 1
+    if (Math.abs(across) <= (dims.beam / 2) * taper) return k
+  }
+  return null
+}
+
+export function updateTorpedoes(store, dt) {
+  const own = { lat: store.uboat.lat, lon: store.uboat.lon }
+  const torpedoes = store.entities.filter((e) => e.kind === 'torpedo' && !e.done)
+  for (const t of torpedoes) {
+    const turn = t.runMeters >= LAUNCH_OFFSET_M ? angleDiff(t.heading, t.targetHeading) : 0
+    const maxTurn = TURN_RATE * dt
+    t.heading = normalize360(t.heading + Math.max(-maxTurn, Math.min(maxTurn, turn)))
+    const stepM = t.speed * KN_TO_MPS * dt
+    const prevLat = t.lat
+    const prevLon = t.lon
+    const p = movePosition(t.lat, t.lon, t.heading, stepM / METERS_PER_NM)
+    if (isLand(p.lat, p.lon)) {
+      store.addLog(`Torpedo aus Rohr ${tubeName(t.tube)} an der Küste aufgelaufen.`, 'warn')
+      endTorpedo(store, t)
+      continue
+    }
+    t.lat = p.lat
+    t.lon = p.lon
+    t.runMeters += stepM
+
+    // Treffer prüfen (lokale Koordinaten um das eigene Boot)
+    const a = toLocalNm(own.lat, own.lon, prevLat, prevLon)
+    const b = toLocalNm(own.lat, own.lon, t.lat, t.lon)
+    const p0 = { x: a.x * METERS_PER_NM, y: a.y * METERS_PER_NM }
+    const p1 = { x: b.x * METERS_PER_NM, y: b.y * METERS_PER_NM }
+    let hit = null
+    for (const cand of allShips(store)) {
+      if (cand.ship.state === 'sinking') continue
+      if (distanceNm(t.lat, t.lon, cand.pose.lat, cand.pose.lon) > 0.5) continue
+      const dims = shipDimensions(cand.ship)
+      if (t.depth > dims.draft + 0.3) continue // läuft unter dem Kiel durch
+      const k = segmentHitsHull(p0, p1, cand.pose, dims, own)
+      if (k != null && (!hit || k < hit.k)) hit = { ...cand, k }
+    }
+    if (hit) {
+      const name = hit.ship.name
+      if (t.runMeters < ARMING_DISTANCE_M) {
+        store.addLog(`Aufschlag an ${name} – Torpedo noch nicht scharf!`, 'warn')
+        emit('dud', { lat: t.lat, lon: t.lon })
+      } else if (Math.random() < DUD_RATE[t.type]) {
+        store.addLog(`Torpedoversager! Aufschlag an ${name} ohne Detonation.`, 'warn')
+        emit('dud', { lat: t.lat, lon: t.lon })
+      } else {
+        applyTorpedoHit(store, hit.entity, hit.ship, hit.pose, t)
+      }
+      endTorpedo(store, t)
+      continue
+    }
+    if (t.runMeters >= t.maxRange) {
+      store.addLog(`Torpedo aus Rohr ${tubeName(t.tube)}: Laufstrecke erschöpft – Fehlschuss.`, 'warn')
+      endTorpedo(store, t)
+    }
+  }
+  if (torpedoes.some((t) => t.done)) {
+    store.entities = store.entities.filter((e) => !(e.kind === 'torpedo' && e.done))
+  }
+}
+
+/** Ein Simulationsschritt für Rohre, Rechner und laufende Torpedos. */
+export function updateWeapons(store, dt) {
+  updateTubes(store)
+  updateTorpedoes(store, dt)
+  updateTdc(store)
+}
+
+export function hasRunningTorpedoes(store) {
+  return store.entities.some((e) => e.kind === 'torpedo')
+}

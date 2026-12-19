@@ -28,12 +28,13 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 .station-3d { position: relative; height: 100%; }
 .mode-switch {
   position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%); display: flex; gap: 2px;
-  padding: 3px; background: rgba(10, 16, 22, 0.86); border: 1px solid var(--line-strong); border-radius: 3px;
+  padding: 3px; background: rgba(18, 23, 24, 0.92); border: 1px solid var(--brass-dim); border-radius: 3px;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.65);
 }
 .mode-switch button {
   height: 26px; padding: 0 14px; font-family: var(--font-label); font-weight: 700; font-size: 12px; letter-spacing: 0.1em;
   text-transform: uppercase; background: transparent; color: var(--muted); border: none; border-radius: 2px; cursor: pointer;
 }
 .mode-switch button:hover { color: var(--text); }
-.mode-switch button.on { background: var(--amber); color: #111; }
+.mode-switch button.on { background: linear-gradient(180deg var(--in-oklab), var(--brass-bright), var(--brass)); color: #141008; }
 </style>

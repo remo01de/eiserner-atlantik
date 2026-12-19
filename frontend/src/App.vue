@@ -14,6 +14,7 @@ import HydrophoneStation from './components/stations/HydrophoneStation.vue'
 import RadioLogStation from './components/stations/RadioLogStation.vue'
 import { formatBrt, formatDateTime } from './utils/format.js'
 import LeaderboardDialog from './components/layout/LeaderboardDialog.vue'
+import ManualDialog from './components/layout/ManualDialog.vue'
 
 const $q = useQuasar()
 const store = useGameStore()
@@ -36,8 +37,14 @@ watch(
   },
 )
 const menuOpen = ref(false)
+const voiceEnabled = ref(true)
+function toggleVoice(val) {
+  voiceEnabled.value = val
+  audio.setVoiceEnabled(val)
+}
 const hasSave = ref(store.hasSave())
 const leaderboardOpen = ref(false)
+const manualOpen = ref(false)
 const patrolSummary = ref(null)
 const captainInput = ref(store.campaign.captainName)
 const remoteLoading = ref(false)
@@ -72,6 +79,7 @@ function begin(load = false) {
   } else {
     store.newGame()
     if (captainInput.value.trim()) store.campaign.captainName = captainInput.value.trim().slice(0, 64)
+    audio.voice('new_patrol', { priority: 0, delayMs: 250 })
   }
   store.campaign.timeScale = 1
   started.value = true
@@ -129,6 +137,7 @@ function onKey(ev) {
     case 't': store.alarmDive(); break
     case 'p': store.periscopeDepth(); break
     case 's': store.surface(); break
+    case 'l': store.ui.redLight = !store.ui.redLight; break
     case ' ':
       ev.preventDefault()
       if (store.ui.station === 'bridge' && store.optics.gunMode) store.fireDeckGun()
@@ -181,47 +190,60 @@ function restart() {
 
 const gameOver = computed(() => !!store.campaign.gameOver)
 const patrolDays = computed(() => Math.floor((store.campaign.worldTimeMs - store.campaign.startTimeMs) / 86400000))
+const redLightActive = computed(() => store.ui.redLight || store.ui.alarm === 'alarm')
 </script>
 
 <template>
-  <div class="app" :class="{ shaking }">
+  <div class="app" :class="{ shaking }" :data-lighting="redLightActive ? 'red' : 'normal'">
     <TopStatusBar @menu="menuOpen = true" @end-patrol="endPatrol" />
     <main class="station">
       <KeepAlive include="MapStation">
         <component :is="current" />
       </KeepAlive>
+      <div class="zentrale-frame" :class="{ redlight: redLightActive }" aria-hidden="true" />
     </main>
     <BottomCommandBar />
 
-    <!-- Startbildschirm -->
+    <!-- Startbildschirm: Einsatzbefehl / Kommandanten-Mappe -->
     <div v-if="!started" class="start">
       <div class="start-card">
-        <div class="label">Typ VII C · Nordatlantik · 1941</div>
+        <div class="dossier-head">
+          <span class="stamp">Geheime Kommandosache</span>
+          <span class="label">Typ VII C · Nordatlantik · 1941</span>
+        </div>
+        <svg class="uboat-emblem" viewBox="0 0 320 46" role="img" aria-label="Silhouette Typ VII C U-Boot">
+          <path d="M18 33 L46 27 L116 26 L124 14 L152 14 L156 19 L166 19 L168 15 L176 15 L178 26 L262 27 L300 32 L292 36 L24 36 Z" fill="currentColor" />
+          <rect x="139" y="5" width="2.2" height="10" fill="currentColor" />
+          <rect x="145" y="7" width="1.8" height="8" fill="currentColor" />
+          <line x1="8" y1="37.5" x2="312" y2="37.5" stroke="currentColor" stroke-opacity="0.45" stroke-width="1" />
+        </svg>
         <h1>Eiserner Atlantik</h1>
         <p class="lead">
-          {{ store.campaign.captainName }}, Kommandant {{ store.campaign.boatName }}.
+          {{ store.campaign.captainName }}, Kommandant <strong class="text-brass">{{ store.campaign.boatName }}</strong>.
           Auslaufen aus {{ store.campaign.homePort.name }}, Operationsgebiet westlich der Britischen Inseln.
-          Fangen Sie alliierte Geleitzüge ab, haushalten Sie mit Diesel und Batterie, und bringen Sie das Boot zurück.
+          Fangen Sie alliierte Geleitzüge ab, haushalten Sie mit Diesel und Batterie, und bringen Sie Boot und Besatzung sicher heim.
         </p>
         <div class="keys">
-          <div><kbd>F1</kbd>–<kbd>F6</kbd> Stationen</div>
+          <div><kbd>F1</kbd>–<kbd>F6</kbd> Gefechtsstationen</div>
           <div><kbd>T</kbd> Alarmtauchen</div>
           <div><kbd>P</kbd> Sehrohrtiefe</div>
           <div><kbd>S</kbd> Auftauchen</div>
-          <div><kbd>Leertaste</kbd> Torpedo</div>
+          <div><kbd>L</kbd> Rotlicht</div>
+          <div><kbd>Leertaste</kbd> Torpedo los</div>
         </div>
         <q-input v-model="captainInput" dark dense outlined maxlength="64" label="Kommandant" class="captain" color="amber" />
         <div class="actions">
-          <q-btn unelevated color="amber-8" text-color="black" label="Neue Feindfahrt" @click="begin(false)" />
-          <q-btn v-if="hasSave" outline color="blue-grey-4" label="Spielstand laden" @click="begin(true)" />
+          <q-btn unelevated color="amber-9" text-color="black" icon="anchor" label="Auslaufen · Neue Feindfahrt" @click="begin(false)" />
+          <q-btn v-if="hasSave" outline color="amber-4" label="Spielstand laden" @click="begin(true)" />
           <q-btn
-            v-if="store.ui.backend === 'online'" outline color="cyan-4" icon="cloud_download" label="Vom Server laden"
+            v-if="store.ui.backend === 'online'" outline color="light-green-4" icon="cloud_download" label="Vom Server laden"
             :loading="remoteLoading" @click="beginRemote"
           />
-          <q-btn flat color="blue-grey-4" icon="military_tech" label="Bestenliste" @click="leaderboardOpen = true" />
+          <q-btn flat color="amber-3" icon="military_tech" label="Bestenliste" @click="leaderboardOpen = true" />
+          <q-btn flat color="amber-3" icon="menu_book" label="Handbuch" @click="manualOpen = true" />
         </div>
         <div class="backend-hint label">
-          Backend: {{ store.ui.backend === 'online' ? 'verbunden – Spielstände und Bestenliste auf dem Server' : store.ui.backend === 'offline' ? 'nicht erreichbar – Spielstände nur im Browser' : 'prüfe …' }}
+          Funkverbindung BdU: {{ store.ui.backend === 'online' ? 'hergestellt – Spielstände & Bestenliste auf dem Server' : store.ui.backend === 'offline' ? 'unterbrochen – Spielstände nur lokal im Browser' : 'prüfe …' }}
         </div>
       </div>
     </div>
@@ -231,10 +253,12 @@ const patrolDays = computed(() => Math.floor((store.campaign.worldTimeMs - store
       <q-card style="min-width: 320px">
         <q-card-section class="label">Spielstand</q-card-section>
         <q-card-section class="column q-gutter-sm">
+          <q-toggle :model-value="voiceEnabled" color="amber" label="Besatzungs-Sprachausgabe" @update:model-value="toggleVoice" />
           <q-btn outline color="cyan-4" icon="save" label="Speichern" @click="save" />
           <q-btn outline color="blue-grey-4" icon="folder_open" label="Laden (lokal)" :disable="!hasSave" @click="load" />
           <q-btn outline color="cyan-4" icon="cloud_download" label="Laden (Server)" :disable="store.ui.backend !== 'online'" @click="loadRemote" />
           <q-btn outline color="amber-5" icon="military_tech" label="Bestenliste" @click="menuOpen = false; leaderboardOpen = true" />
+          <q-btn outline color="amber-4" icon="menu_book" label="Handbuch" @click="menuOpen = false; manualOpen = true" />
           <q-btn outline color="red-4" icon="restart_alt" label="Neue Feindfahrt" @click="restart" />
         </q-card-section>
         <q-card-section class="text-muted" style="font-size: 11px">
@@ -245,6 +269,7 @@ const patrolDays = computed(() => Math.floor((store.campaign.worldTimeMs - store
     </q-dialog>
 
     <LeaderboardDialog v-model="leaderboardOpen" :highlight="store.campaign.captainName" />
+    <ManualDialog v-model="manualOpen" />
 
     <!-- Feindfahrt beendet -->
     <q-dialog :model-value="!!patrolSummary" persistent>
@@ -295,15 +320,29 @@ const patrolDays = computed(() => Math.floor((store.campaign.worldTimeMs - store
 </template>
 
 <style scoped>
-.app { display: flex; flex-direction: column; height: 100vh; }
-.app.shaking { animation: shake 0.65s cubic-bezier(0.36, 0.07, 0.19, 0.97) both; }
+.app { display: flex; flex-direction: column; height: 100vh; height: 100dvh; }
+@media (prefers-reduced-motion: no-preference) {
+  .app.shaking { animation: shake 0.65s cubic-bezier(0.36, 0.07, 0.19, 0.97) both; }
+}
 @keyframes shake {
   10%, 90% { transform: translate(calc(var(--shake) * -0.3), calc(var(--shake) * 0.2)); }
   20%, 80% { transform: translate(calc(var(--shake) * 0.6), calc(var(--shake) * -0.4)); }
   30%, 50%, 70% { transform: translate(calc(var(--shake) * -1), var(--shake)); }
   40%, 60% { transform: translate(var(--shake), calc(var(--shake) * -0.8)); }
 }
-.station { flex: 1; min-height: 0; position: relative; }
+.station { flex: 1; min-height: 0; position: relative; isolation: isolate; }
+.zentrale-frame {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 40;
+  box-shadow: inset 0 0 42px rgba(0, 0, 0, 0.42);
+  transition: background 0.35s ease, box-shadow 0.35s ease;
+}
+.zentrale-frame.redlight {
+  background: radial-gradient(ellipse at 50% 45%, rgba(160, 22, 18, 0.06), rgba(110, 10, 10, 0.24));
+  box-shadow: inset 0 0 70px rgba(155, 18, 14, 0.36);
+}
 .start {
   position: fixed;
   inset: 0;
@@ -312,32 +351,83 @@ const patrolDays = computed(() => Math.floor((store.campaign.worldTimeMs - store
   align-items: center;
   justify-content: center;
   background:
-    radial-gradient(ellipse at 30% 20%, rgba(56, 189, 248, 0.08), transparent 60%),
-    radial-gradient(ellipse at 80% 90%, rgba(245, 158, 11, 0.06), transparent 50%),
-    rgba(8, 16, 23, 0.97);
+    radial-gradient(ellipse at 50% 20%, rgba(200, 157, 84, 0.09), transparent 58%),
+    radial-gradient(ellipse at 50% 95%, rgba(120, 24, 18, 0.14), transparent 55%),
+    repeating-linear-gradient(135deg, rgba(255, 255, 255, 0.012) 0 2px, transparent 2px 10px),
+    rgba(9, 12, 13, 0.98);
 }
-.start-card { width: min(620px, 90vw); }
+.start-card {
+  position: relative;
+  width: min(660px, 92vw);
+  padding: 28px 34px 26px;
+  background: linear-gradient(180deg var(--in-oklab), #1b2123 0%, #131819 100%);
+  border: 2px solid var(--brass-dim);
+  border-radius: 3px;
+  box-shadow:
+    0 24px 64px rgba(0, 0, 0, 0.85),
+    inset 0 0 0 1px rgba(230, 190, 114, 0.14),
+    inset 0 1px 0 rgba(255, 240, 210, 0.1);
+}
+.dossier-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--line);
+}
+.stamp {
+  font-family: var(--font-label);
+  font-weight: 700;
+  font-size: 11px;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: #f08a7e;
+  border: 1px solid rgba(224, 82, 70, 0.65);
+  padding: 2px 8px;
+  border-radius: 2px;
+}
+.uboat-emblem {
+  display: block;
+  width: 220px;
+  height: 34px;
+  margin: 14px 0 4px;
+  color: var(--brass);
+  opacity: 0.9;
+}
 h1 {
   font-family: var(--font-label);
   font-weight: 700;
-  font-size: clamp(42px, 7vw, 76px);
-  letter-spacing: 0.14em;
+  font-size: clamp(38px, 6.2vw, 68px);
+  letter-spacing: 0.16em;
   text-transform: uppercase;
   line-height: 1;
-  margin: 10px 0 18px;
-  color: #e2e8f0;
+  margin: 4px 0 16px;
+  color: var(--text);
+  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.65);
 }
-.lead { font-size: 14px; line-height: 1.7; color: var(--text); max-width: 56ch; }
-.keys { display: flex; flex-wrap: wrap; gap: 8px 18px; margin: 22px 0 28px; font-size: 12px; color: var(--muted); }
+.lead { font-size: 13.5px; line-height: 1.7; color: var(--text); max-width: 58ch; }
+.keys {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  margin: 18px 0 22px;
+  padding: 10px 12px;
+  background: rgba(9, 12, 13, 0.55);
+  border: 1px solid var(--line);
+  border-radius: 2px;
+  font-size: 12px;
+  color: var(--muted);
+}
 kbd {
   font-family: var(--font-mono);
   font-size: 11px;
   padding: 1px 6px;
-  border: 1px solid var(--line-strong);
+  background: var(--panel-2);
+  border: 1px solid var(--brass-dim);
   border-radius: 2px;
-  color: var(--cyan);
+  color: var(--brass-bright);
 }
-.actions { display: flex; gap: 12px; }
+.actions { display: flex; flex-wrap: wrap; gap: 10px; }
 .go-title { font-family: var(--font-label); font-size: 22px; font-weight: 700; margin-top: 4px; }
 .captain { max-width: 320px; margin-bottom: 18px; }
 .backend-hint { margin-top: 14px; font-size: 10px; }

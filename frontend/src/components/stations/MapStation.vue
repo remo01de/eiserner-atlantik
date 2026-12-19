@@ -2,9 +2,10 @@
 import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from 'vue'
 import { useGameStore } from '../../stores/gameStore.js'
 import { MapRenderer, MapView, estimateMarkerPosition } from '../../engine/MapRenderer.js'
+import { isLand } from '../../data/coastline.js'
 import { bearingDeg, distanceNm, interceptSolution } from '../../utils/geo.js'
 import { gridLabel } from '../../utils/marineGrid.js'
-import { formatCourse, formatDuration, formatLatLon, formatShortDateTime } from '../../utils/format.js'
+import { contactIcon, formatContactLine, formatCourse, formatDuration, formatLatLon, formatShortDateTime } from '../../utils/format.js'
 import { DEPTH, ordersFor } from '../../engine/uboatSpecs.js'
 import Compass from '../hud/Compass.vue'
 import DepthGauge from '../hud/DepthGauge.vue'
@@ -18,6 +19,11 @@ const follow = ref(true)
 const cursor = ref(null) // { lat, lon }
 const ruler = ref(null) // { from, to, fromBoat }
 const intercept = ref(null) // { type: 'contact'|'marker', id }
+const interceptOrderKey = ref(null)
+
+watch(intercept, () => {
+  interceptOrderKey.value = null
+})
 
 const view = new MapView()
 if (import.meta.env.DEV) window.__mapView = view // Debug-Zugriff im Dev-Server
@@ -57,11 +63,16 @@ const interceptInfo = computed(() => {
   const submerged = store.isSubmerged
   const speeds = ordersFor(submerged).filter((o) => o.knots > 0)
   const options = speeds.map((o) => ({ order: o, sol: interceptSolution(own, target, o.knots) }))
-  const best = options.find((o) => o.sol) ?? null
+  const selected =
+    options.find((o) => o.order.key === interceptOrderKey.value && o.sol) ??
+    options.find((o) => o.sol) ??
+    null
   return {
     target,
     options,
-    solution: best?.sol ?? null,
+    selectedKey: selected?.order.key ?? null,
+    selectedOrder: selected?.order ?? null,
+    solution: selected?.sol ?? null,
     distance: distanceNm(own.lat, own.lon, target.lat, target.lon),
     bearing: bearingDeg(own.lat, own.lon, target.lat, target.lon),
   }
@@ -210,6 +221,10 @@ function onPointerUp(ev) {
       return
     }
     const p = view.unproject(pt.x, pt.y)
+    if (isLand(p.lat, p.lon)) {
+      store.addLog('Wegpunkt liegt an Land – Kurs ins offene Wasser setzen.', 'warn')
+      return
+    }
     store.addWaypoint(p.lat, p.lon)
   } else if (d.button === 2) {
     const target = hitTarget(pt)
@@ -253,15 +268,16 @@ function applyIntercept() {
   if (!info?.solution) return
   store.clearWaypoints()
   store.addWaypoint(info.solution.lat, info.solution.lon)
-  store.addLog(`Abfangkurs auf ${info.target.label} angelegt: ${formatCourse(info.solution.course)}.`)
+  if (info.selectedOrder) store.setTelegraph(info.selectedOrder.key)
+  store.addLog(
+    `Abfangkurs auf ${info.target.label} angelegt: ${formatCourse(info.solution.course)}${info.selectedOrder ? ` (${info.selectedOrder.label})` : ''}.`,
+  )
   intercept.value = null
+  interceptOrderKey.value = null
 }
 
 function contactLine(c) {
-  if (c.source === 'hydrophone' && !c.lost) return `Horchpeilung ${formatCourse(c.bearing)}`
-  const d = distanceNm(store.uboat.lat, store.uboat.lon, c.lat, c.lon)
-  const b = bearingDeg(store.uboat.lat, store.uboat.lon, c.lat, c.lon)
-  return `${formatCourse(b)} · ${d.toFixed(1)} sm · Kurs ${formatCourse(c.course)} · ${c.speed} kn`
+  return formatContactLine(c, store.uboat)
 }
 
 function focusContact(c) {
@@ -285,14 +301,20 @@ const submergedHint = computed(() => store.uboat.depthMeters > DEPTH.periscopeMa
         @contextmenu.prevent
       />
 
-      <div class="toolbar">
-        <button :class="{ active: follow }" title="Boot folgen" @click="centerOnBoat"><q-icon name="my_location" size="16px" /></button>
-        <button title="Hineinzoomen" @click="zoom(1.4)"><q-icon name="add" size="16px" /></button>
-        <button title="Herauszoomen" @click="zoom(1 / 1.4)"><q-icon name="remove" size="16px" /></button>
+      <div class="toolbar" role="toolbar" aria-orientation="vertical" aria-label="Kartensteuerung">
+        <button type="button" :aria-pressed="follow" aria-label="Boot folgen" title="Boot folgen" @click="centerOnBoat">
+          <q-icon name="my_location" size="16px" aria-hidden="true" />
+        </button>
+        <button type="button" aria-label="Hineinzoomen" title="Hineinzoomen" @click="zoom(1.4)">
+          <q-icon name="add" size="16px" aria-hidden="true" />
+        </button>
+        <button type="button" aria-label="Herauszoomen" title="Herauszoomen" @click="zoom(1 / 1.4)">
+          <q-icon name="remove" size="16px" aria-hidden="true" />
+        </button>
       </div>
 
       <div class="hint label">
-        Linksklick: Wegpunkt (auf Wegpunkt: löschen) · Ziehen: verschieben · Rechtsklick: Lineal / auf Ziel: Abfangkurs · Rad: Zoom · Esc
+        Linksklick: Wegpunkt · Ziehen: Karte · Rechtsklick: Lineal / Ziel: Abfangkurs · Rad: Zoom · Esc
       </div>
 
       <div v-if="cursor" class="cursor-readout mono">
@@ -312,7 +334,12 @@ const submergedHint = computed(() => store.uboat.depthMeters > DEPTH.periscopeMa
             {{ interceptInfo.distance.toFixed(1) }} sm · Ziel {{ formatCourse(interceptInfo.target.course) }} / {{ interceptInfo.target.speed }} kn
           </div>
           <table>
-            <tr v-for="o in interceptInfo.options" :key="o.order.key">
+            <tr
+              v-for="o in interceptInfo.options"
+              :key="o.order.key"
+              :class="{ pickable: !!o.sol, selected: o.order.key === interceptInfo.selectedKey }"
+              @click="o.sol && (interceptOrderKey = o.order.key)"
+            >
               <td>{{ o.order.label }}</td>
               <td class="mono">{{ o.order.knots }} kn</td>
               <template v-if="o.sol">
@@ -325,15 +352,16 @@ const submergedHint = computed(() => store.uboat.depthMeters > DEPTH.periscopeMa
           <q-btn
             v-if="interceptInfo.solution"
             unelevated dense color="amber-9" text-color="black" size="sm" class="full-width q-mt-sm"
-            label="Treffpunkt als Wegpunkt" @click="applyIntercept"
+            :label="`Treffpunkt als Wegpunkt${interceptInfo.selectedOrder ? ` (${interceptInfo.selectedOrder.label})` : ''}`"
+            @click="applyIntercept"
           />
         </div>
       </div>
     </div>
 
-    <aside class="side">
+    <aside class="side" aria-label="Zentrale-Instrumente">
       <section class="panel">
-        <div class="panel-title">Kurs</div>
+        <div class="panel-title">Kreiselkompass</div>
         <div class="pad"><Compass /></div>
       </section>
       <section class="panel">
@@ -341,23 +369,23 @@ const submergedHint = computed(() => store.uboat.depthMeters > DEPTH.periscopeMa
         <div class="pad"><EngineTelegraph /></div>
       </section>
       <section class="panel">
-        <div class="panel-title">Tiefenruder</div>
+        <div class="panel-title">Tiefenmesser</div>
         <div class="pad"><DepthGauge /></div>
       </section>
       <section class="panel">
-        <div class="panel-title">Vorräte</div>
+        <div class="panel-title">Boot & Vorräte</div>
         <div class="pad"><ResourcePanel /></div>
       </section>
       <section class="panel">
         <div class="panel-title">
-          <span>Wegpunkte ({{ store.uboat.waypoints.length }})</span>
+          <span>Koppelwegpunkte ({{ store.uboat.waypoints.length }})</span>
           <span>
-            <q-btn flat dense size="xs" icon="undo" :disable="!store.uboat.waypoints.length" @click="store.removeLastWaypoint()"><q-tooltip>Letzten löschen</q-tooltip></q-btn>
-            <q-btn flat dense size="xs" icon="delete_sweep" :disable="!store.uboat.waypoints.length" @click="store.clearWaypoints()"><q-tooltip>Alle löschen</q-tooltip></q-btn>
+            <q-btn flat dense size="xs" icon="undo" aria-label="Letzten Wegpunkt löschen" :disable="!store.uboat.waypoints.length" @click="store.removeLastWaypoint()"><q-tooltip>Letzten löschen</q-tooltip></q-btn>
+            <q-btn flat dense size="xs" icon="delete_sweep" aria-label="Alle Wegpunkte löschen" :disable="!store.uboat.waypoints.length" @click="store.clearWaypoints()"><q-tooltip>Alle löschen</q-tooltip></q-btn>
           </span>
         </div>
         <div class="pad small">
-          <div v-if="!store.uboat.waypoints.length" class="text-muted">Keine Wegpunkte – Kurs per Kompass.</div>
+          <div v-if="!store.uboat.waypoints.length" class="text-muted">Keine Wegpunkte – Steuerung per Kreiselkompass.</div>
           <div v-for="(wp, i) in store.uboat.waypoints" :key="i" class="wp-row">
             <span class="text-amber">{{ i + 1 }}</span>
             <span>{{ gridLabel(wp.lat, wp.lon) }}</span>
@@ -366,7 +394,7 @@ const submergedHint = computed(() => store.uboat.depthMeters > DEPTH.periscopeMa
         </div>
       </section>
       <section class="panel">
-        <div class="panel-title">Kontakte ({{ store.activeContacts.length }})</div>
+        <div class="panel-title">Gefechtskontakte ({{ store.activeContacts.length }})</div>
         <div class="pad small">
           <div v-if="!store.contacts.length" class="text-muted">
             Keine Kontakte.
@@ -374,7 +402,7 @@ const submergedHint = computed(() => store.uboat.depthMeters > DEPTH.periscopeMa
           </div>
           <div v-for="c in store.contacts" :key="c.entityId" class="contact-row" :class="{ lost: c.lost }" @click="focusContact(c)">
             <div>
-              <q-icon :name="c.source === 'hydrophone' && !c.lost ? 'hearing' : 'visibility'" size="13px" />
+              <q-icon :name="contactIcon(c)" size="13px" />
               <strong>{{ c.label }}</strong>
               <span v-if="c.lost" class="text-muted"> · verloren</span>
             </div>
@@ -392,24 +420,38 @@ const submergedHint = computed(() => store.uboat.depthMeters > DEPTH.periscopeMa
 canvas { display: block; cursor: crosshair; touch-action: none; }
 .toolbar { position: absolute; top: 12px; left: 12px; display: flex; flex-direction: column; gap: 4px; }
 .toolbar button {
-  width: 30px; height: 30px; display: flex; align-items: center; justify-content: center;
-  background: rgba(17, 26, 35, 0.92); color: var(--muted); border: 1px solid var(--line-strong); border-radius: 3px; cursor: pointer;
+  min-inline-size: 30px; min-block-size: 30px; display: flex; align-items: center; justify-content: center;
+  background: rgba(21, 26, 27, 0.94); color: var(--muted); border: 1px solid var(--brass-dim); border-radius: 3px; cursor: pointer;
 }
-.toolbar button:hover { color: var(--text); }
-.toolbar button.active { color: var(--cyan); border-color: var(--cyan-dim); }
-.hint { position: absolute; bottom: 12px; left: 270px; right: 420px; font-size: 10px; pointer-events: none; opacity: 0.8; }
+@media (hover: hover) {
+  .toolbar button:hover { color: var(--text); border-color: var(--brass); }
+}
+.toolbar button:focus-visible { outline: 2px solid var(--brass-bright); outline-offset: 2px; }
+.toolbar button[aria-pressed="true"] { color: var(--brass-bright); border-color: var(--brass); }
+.hint {
+  position: absolute; bottom: 10px; left: 50%; transform: translateX(-50%);
+  max-width: calc(100% - 380px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  font-size: 10px; padding: 3px 10px; background: rgba(14, 18, 19, 0.86);
+  border: 1px solid var(--line-strong); border-radius: 2px; pointer-events: none;
+}
 .cursor-readout {
   position: absolute; bottom: 10px; right: 12px; display: flex; gap: 12px; font-size: 11px;
-  background: rgba(8, 16, 23, 0.85); padding: 4px 10px; border: 1px solid var(--line); border-radius: 2px; pointer-events: none;
+  background: rgba(14, 18, 19, 0.88); padding: 4px 10px; border: 1px solid var(--brass-dim); border-radius: 2px; pointer-events: none;
 }
-.intercept { position: absolute; top: 40px; right: 12px; width: 330px; background: rgba(17, 26, 35, 0.96); }
+.intercept { position: absolute; top: 40px; right: 12px; width: 340px; background: rgba(21, 26, 27, 0.97); }
 .ic-body { padding: 8px 12px 12px; }
 .ic-body table { width: 100%; margin-top: 8px; font-size: 12px; border-collapse: collapse; }
-.ic-body td { padding: 2px 4px; border-bottom: 1px solid var(--line); }
+.ic-body td { padding: 4px 4px; border-bottom: 1px solid var(--line); }
+.ic-body tr.pickable { cursor: pointer; }
+@media (hover: hover) {
+  .ic-body tr.pickable:hover { background: rgba(200, 157, 84, 0.1); }
+}
+.ic-body tr.selected { background: rgba(200, 157, 84, 0.18); box-shadow: inset 2px 0 0 var(--brass-bright); }
 .small { font-size: 12px; }
 .side {
-  width: 300px; flex-shrink: 0; overflow-y: auto; padding: 8px; display: flex; flex-direction: column; gap: 8px;
-  background: var(--bg); border-left: 1px solid var(--line);
+  width: 302px; flex-shrink: 0; overflow-y: auto; padding: 8px; display: flex; flex-direction: column; gap: 8px;
+  background: linear-gradient(180deg var(--in-oklab), var(--bg), var(--bg-deep));
+  border-left: 2px solid var(--line-strong);
 }
 .pad { padding: 10px 12px; }
 .wp-row { display: grid; grid-template-columns: 18px 1fr auto; gap: 6px; padding: 2px 0; }

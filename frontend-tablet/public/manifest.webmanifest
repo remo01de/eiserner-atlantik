@@ -1,0 +1,19 @@
+{
+  "name": "Eiserner Atlantik – Tablet-Kommandopult",
+  "short_name": "Eiserner Atlantik",
+  "description": "Historische Echtzeit-U-Boot-Simulation (Typ VII C, Nordatlantik 1941) – Touch-optimierte Tablet-Edition v2.",
+  "start_url": "/",
+  "display": "standalone",
+  "orientation": "landscape",
+  "background_color": "#0e1213",
+  "theme_color": "#0e1213",
+  "lang": "de",
+  "icons": [
+    {
+      "src": "/icon-512.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

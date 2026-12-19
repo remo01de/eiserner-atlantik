@@ -93,6 +93,34 @@ describe('Geleitschutz-KI', () => {
     expect(esc.aiState).toBe('PATROL')
     expect(esc.state).toBe('formation')
   }, 30000)
+
+  it('Bewacher ohne Wasserbomben wechselt bei getauchtem Boot nicht in eine RETURN↔INVESTIGATE-Schleife', () => {
+    placeBoat(store, convoy, 0.8, { depth: 12, hour: 13 })
+    store.uboat.periscopeRaised = true
+    const esc = convoy.escorts[0]
+    convoy.escorts = [esc]
+    const pose = shipPose(convoy, esc, store.campaign.worldTimeMs)
+    esc.state = 'maneuver'
+    esc.lat = pose.lat
+    esc.lon = pose.lon
+    esc.course = pose.course
+    esc.speed = pose.speed
+    esc.charges = 0
+    esc.aiState = 'RETURN'
+    store.logbook = []
+    store.campaign.timeScale = 10
+    for (let i = 0; i < 12; i++) loop.advance(10)
+    expect(['RETURN', 'PATROL']).toContain(esc.aiState)
+    expect(store.logbook.filter((l) => l.text.startsWith('Wir sind gesichtet')).length).toBe(0)
+  })
+
+  it('Alarmstatus klingt automatisch ab, sobald keine akute Bedrohung mehr besteht', () => {
+    placeBoat(store, convoy, 35, { depth: 40 })
+    store.ui.alarm = 'alarm'
+    store.uboat.diveMode = 'normal'
+    loop.advance(15)
+    expect(store.ui.alarm).toBe('none')
+  })
 })
 
 describe('Schadensmodell U-Boot', () => {

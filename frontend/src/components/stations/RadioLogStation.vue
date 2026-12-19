@@ -130,26 +130,27 @@ const levelIcon = { info: 'notes', warn: 'warning', alarm: 'campaign', contact: 
 .empty { padding: 12px; font-size: 12px; }
 .msg {
   border: 1px solid var(--line);
-  border-left: 3px solid var(--line-strong);
+  border-left: 3px solid var(--brass-dim);
   border-radius: 2px;
-  background: var(--panel-2);
-  padding: 8px 10px;
+  background: linear-gradient(180deg var(--in-oklab), rgba(200, 157, 84, 0.05), var(--panel-2));
+  padding: 9px 11px;
   margin-bottom: 8px;
+  box-shadow: inset 0 1px 0 var(--bevel-light);
 }
-.msg.own { border-left-color: var(--cyan-dim); }
+.msg.own { border-left-color: var(--cyan); }
 .msg.high { border-left-color: var(--red); }
-.msg header { display: flex; justify-content: space-between; font-size: 11px; margin-bottom: 6px; color: var(--text); }
+.msg header { display: flex; justify-content: space-between; font-size: 11px; margin-bottom: 6px; padding-bottom: 4px; border-bottom: 1px dashed var(--line); color: var(--brass-bright); }
 pre { margin: 0; white-space: pre-wrap; word-break: break-word; font-family: var(--font-mono); font-size: 12px; line-height: 1.55; }
 .cipher { color: var(--muted); letter-spacing: 0.12em; }
-.plain { color: #e2e8f0; }
+.plain { color: var(--text); }
 .decoding { color: var(--amber); }
 .msg footer { display: flex; gap: 10px; align-items: center; margin-top: 6px; min-height: 0; }
-.log { display: grid; grid-template-columns: 16px 86px 1fr; gap: 6px; font-size: 12px; padding: 3px 2px; border-bottom: 1px solid #18232e; }
+.log { display: grid; grid-template-columns: 16px 86px 1fr; gap: 6px; font-size: 12px; padding: 4px 2px; border-bottom: 1px solid color-mix(in oklab, var(--line), transparent 35%); }
 .log .time { color: var(--muted); font-size: 11px; }
-.log.warn { color: #fbbf24; }
-.log.alarm { color: #f87171; }
-.log.contact { color: var(--amber); }
-.log.radio { color: #7dd3fc; }
+.log.warn { color: var(--amber); }
+.log.alarm { color: var(--red); }
+.log.contact { color: var(--brass-bright); }
+.log.radio { color: var(--cyan); }
 table { width: 100%; border-collapse: collapse; font-size: 12px; }
 th { text-align: left; font-family: var(--font-label); text-transform: uppercase; letter-spacing: 0.1em; color: var(--muted); font-weight: 500; padding: 4px; border-bottom: 1px solid var(--line-strong); }
 td { padding: 4px; border-bottom: 1px solid var(--line); }

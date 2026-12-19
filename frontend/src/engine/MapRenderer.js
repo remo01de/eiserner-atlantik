@@ -9,23 +9,23 @@ import { formatShortDateTime } from '../utils/format.js'
 import { HYDROPHONE } from './uboatSpecs.js'
 
 const COLORS = {
-  seaTop: '#0a1824',
-  seaBottom: '#081420',
-  land: '#18212a',
-  landEdge: '#3d5165',
-  gridMajor: 'rgba(56, 189, 248, 0.22)',
-  gridMinor: 'rgba(56, 189, 248, 0.07)',
-  gridLabel: 'rgba(245, 158, 11, 0.55)',
-  subLabel: 'rgba(245, 158, 11, 0.28)',
-  own: '#38bdf8',
-  track: 'rgba(56, 189, 248, 0.45)',
-  waypoint: '#f59e0b',
-  contact: '#f59e0b',
-  hydro: 'rgba(56, 189, 248, 0.7)',
-  bdu: '#ef4444',
-  ruler: '#e2e8f0',
-  port: '#94a3b8',
-  portAxis: '#64748b',
+  seaTop: '#0d1516',
+  seaBottom: '#091011',
+  land: '#1c221c',
+  landEdge: '#5b6654',
+  gridMajor: 'rgba(186, 165, 118, 0.22)',
+  gridMinor: 'rgba(186, 165, 118, 0.07)',
+  gridLabel: 'rgba(200, 157, 84, 0.58)',
+  subLabel: 'rgba(200, 157, 84, 0.28)',
+  own: '#9ec7a6',
+  track: 'rgba(158, 199, 166, 0.45)',
+  waypoint: '#e5a93c',
+  contact: '#e5a93c',
+  hydro: 'rgba(158, 199, 166, 0.72)',
+  bdu: '#e05246',
+  ruler: '#e8e0cc',
+  port: '#b5afa0',
+  portAxis: '#878377',
 }
 
 const FONT_MONO = '"IBM Plex Mono", ui-monospace, monospace'
@@ -464,8 +464,15 @@ export class MapRenderer {
       const ahead = movePosition(est.lat, est.lon, mk.course, mk.speed * 2)
       const ap = v.project(ahead.lat, ahead.lon)
       this.arrow(ctx, e.x, e.y, ap.x, ap.y, COLORS.bdu)
-      this.label(ctx, `${mk.label} · ${formatShortDateTime(mk.timeMs)}`, p.x + 10, p.y - 10, COLORS.bdu)
-      this.label(ctx, 'geschätzt', e.x + 8, e.y + 12, 'rgba(239,68,68,0.75)', 10)
+      const dy = e.y - p.y
+      const sep = Math.hypot(e.x - p.x, dy)
+      // Meldungs-Label gegenüber dem Koppel-Vektor absetzen, damit beide Beschriftungen lesbar bleiben
+      const labelY = dy < 0 ? p.y + 14 : p.y - 12
+      this.label(ctx, `${mk.label} · ${formatShortDateTime(mk.timeMs)}`, p.x + 10, labelY, COLORS.bdu)
+      if (sep >= 28) {
+        const estY = dy < 0 ? e.y - 12 : e.y + 14
+        this.label(ctx, 'geschätzt', e.x + 8, estY, 'rgba(239,68,68,0.75)', 10)
+      }
     }
   }
 
@@ -492,10 +499,12 @@ export class MapRenderer {
       const p = v.project(c.lat, c.lon)
       const alpha = c.lost ? 0.45 : 1
       ctx.globalAlpha = alpha
-      // Kursvektor 1 h
-      const ahead = movePosition(c.lat, c.lon, c.course, c.speed)
-      const a = v.project(ahead.lat, ahead.lon)
-      this.arrow(ctx, p.x, p.y, a.x, a.y, COLORS.contact)
+      // Kursvektor 1 h (nur wenn das Ziel Fahrt macht)
+      if (c.speed > 0.2) {
+        const ahead = movePosition(c.lat, c.lon, c.course, c.speed)
+        const a = v.project(ahead.lat, ahead.lon)
+        this.arrow(ctx, p.x, p.y, a.x, a.y, COLORS.contact)
+      }
       // Symbol
       ctx.fillStyle = c.lost ? 'transparent' : COLORS.contact
       ctx.strokeStyle = COLORS.contact
@@ -509,8 +518,10 @@ export class MapRenderer {
       ctx.closePath()
       if (!c.lost) ctx.fill()
       ctx.stroke()
+      const stateTag =
+        c.state === 'sinking' ? ' · sinkt' : c.state === 'damaged' ? (c.speed < 0.2 ? ' · gestoppt' : ' · beschädigt') : ''
       const age = c.lost ? ` · zuletzt ${formatShortDateTime(c.lastMs)}` : ''
-      this.label(ctx, `${c.label}${c.lost ? ' ?' : ''}${age}`, p.x + 10, p.y - 9, COLORS.contact)
+      this.label(ctx, `${c.label}${c.lost ? ' ?' : ''}${stateTag}${age}`, p.x + 10, p.y - 9, COLORS.contact)
       ctx.globalAlpha = 1
     }
   }

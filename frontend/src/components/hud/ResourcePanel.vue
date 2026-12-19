@@ -1,7 +1,7 @@
 <script setup>
 import { computed } from 'vue'
 import { useGameStore } from '../../stores/gameStore.js'
-import { batteryPerHour, crushDepth, dieselPerHour } from '../../engine/uboatSpecs.js'
+import { batteryPerHour, crushDepth, dieselPerHour, orderKnots } from '../../engine/uboatSpecs.js'
 import { formatDuration } from '../../utils/format.js'
 
 const store = useGameStore()
@@ -12,7 +12,13 @@ const dieselEndurance = computed(() => {
   return u.value.dieselPercent / rate
 })
 const dieselRange = computed(() => dieselEndurance.value * Math.abs(u.value.speedKnots))
-const batteryEndurance = computed(() => u.value.batteryPercent / batteryPerHour(u.value.speedKnots))
+const effectiveElectricSpeed = computed(() => {
+  const maxElectric = orderKnots('ak', true)
+  const speed = Math.abs(u.value.speedKnots)
+  const target = Math.min(maxElectric, Math.abs(u.value.targetSpeedKnots))
+  return Math.min(maxElectric, speed > target ? target : speed)
+})
+const batteryEndurance = computed(() => u.value.batteryPercent / batteryPerHour(effectiveElectricSpeed.value))
 
 const torpedoes = computed(() => u.value.tubes.filter((t) => t.loaded).length)
 
@@ -37,7 +43,7 @@ function barClass(v) {
       <div class="top"><span class="label">Batterie</span><span class="mono">{{ u.batteryPercent.toFixed(1) }} %</span></div>
       <div class="bar battery"><div :class="barClass(u.batteryPercent)" :style="{ width: u.batteryPercent + '%' }" /></div>
       <div class="hint">
-        <template v-if="store.isSubmerged">≈ {{ formatDuration(batteryEndurance) }} bei {{ Math.abs(u.speedKnots).toFixed(1) }} kn</template>
+        <template v-if="store.isSubmerged">≈ {{ formatDuration(batteryEndurance) }} bei {{ effectiveElectricSpeed.toFixed(1) }} kn</template>
         <template v-else-if="u.batteryPercent < 100">Wird geladen</template>
         <template v-else>Voll geladen</template>
       </div>
@@ -71,15 +77,25 @@ function barClass(v) {
 <style scoped>
 .res { display: flex; flex-direction: column; gap: 10px; }
 .top { display: flex; justify-content: space-between; font-size: 12px; margin-bottom: 3px; }
-.bar { height: 6px; background: #0a1118; border: 1px solid var(--line); border-radius: 1px; overflow: hidden; }
-.bar > div { height: 100%; background: var(--amber); transition: width 0.3s; }
-.bar.battery > div { background: var(--cyan); }
-.bar.hull > div { background: #94a3b8; }
-.bar > div.low { background: #d97706; }
+.bar {
+  height: 7px;
+  background: var(--bg-deep);
+  border: 1px solid var(--line-strong);
+  border-radius: 1px;
+  overflow: hidden;
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.75);
+}
+.bar > div { height: 100%; background: linear-gradient(90deg var(--in-oklab), var(--brass-dim), var(--amber)); transition: width 0.3s; }
+.bar.battery > div { background: linear-gradient(90deg var(--in-oklab), var(--cyan-dim), var(--cyan)); }
+.bar.hull > div { background: linear-gradient(90deg var(--in-oklab), #67706a, #c7c4b4); }
+.bar > div.low { background: #d9822b; }
 .bar > div.crit { background: var(--red); }
 .hint { font-size: 10px; color: var(--muted); margin-top: 3px; }
 .flood .label { color: var(--red); }
-.gun-row { display: flex; gap: 10px; align-items: baseline; font-size: 11px; }
+.gun-row {
+  display: flex; gap: 10px; align-items: baseline; font-size: 11px;
+  padding-top: 6px; border-top: 1px solid var(--line);
+}
 .text-green { color: var(--green); }
 .tube-row { display: flex; gap: 4px; align-items: center; margin-top: 4px; }
 .tube {
@@ -87,14 +103,15 @@ function barClass(v) {
   font-weight: 700;
   font-size: 11px;
   width: 26px;
-  height: 18px;
+  height: 20px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  background: var(--bg-deep);
   border: 1px solid var(--line);
   color: var(--muted);
   border-radius: 2px;
 }
-.tube.loaded { border-color: #1f5a37; color: var(--green); }
+.tube.loaded { border-color: var(--brass-dim); color: var(--green); box-shadow: inset 0 0 6px rgba(116, 196, 118, 0.16); }
 .reserve { font-size: 10px; color: var(--muted); margin-left: 6px; }
 </style>

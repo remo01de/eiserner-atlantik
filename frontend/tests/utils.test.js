@@ -117,6 +117,8 @@ describe('toLocalNm', () => {
 })
 
 import { sunPosition } from '../src/utils/astro.js'
+import { contactIcon, formatContactLine, formatCourse } from '../src/utils/format.js'
+
 describe('Sonnenazimut', () => {
   it('Sonne steht mittags im Süden, morgens im Osten', () => {
     // Lorient, Ortsmittag ≈ 12:14 UTC
@@ -125,5 +127,43 @@ describe('Sonnenazimut', () => {
     const morning = sunPosition(Date.parse('1941-06-21T06:00:00Z'), 47.7, -3.4).azimuth
     expect(morning).toBeGreaterThan(60)
     expect(morning).toBeLessThan(110)
+  })
+})
+
+describe('Kontakt-Formatierung', () => {
+  const uboat = { lat: 50, lon: -15 }
+
+  it('verlorener reiner Horchkontakt ohne Koordinaten liefert niemals NaN', () => {
+    const c = { source: 'hydrophone', lost: true, bearing: 312.4, lat: null, lon: null }
+    const line = formatContactLine(c, uboat)
+    expect(line).toBe('Letzte Horchpeilung 312°')
+    expect(line).not.toContain('NaN')
+    expect(contactIcon(c)).toBe('hearing')
+  })
+
+  it('verlorener Horchkontakt ohne Peilung liefert sauberen Fallback', () => {
+    const c = { source: 'hydrophone', lost: true, bearing: undefined }
+    expect(formatContactLine(c, uboat)).toBe('Letzte Peilung unbekannt')
+    expect(formatCourse(undefined)).toBe('–')
+  })
+
+  it('aktiver Horchkontakt zeigt Horchpeilung und hearing-Icon', () => {
+    const c = { source: 'hydrophone', lost: false, bearing: 58 }
+    expect(formatContactLine(c, uboat)).toBe('Horchpeilung 058°')
+    expect(contactIcon(c)).toBe('hearing')
+  })
+
+  it('verlorener Sichtkontakt mit Koordinaten zeigt Peilung, Distanz und Kurs', () => {
+    const c = { source: 'visual', lost: true, lat: 50.1, lon: -15, course: 90, speed: 7, state: 'ok' }
+    const line = formatContactLine(c, uboat)
+    expect(line).toContain('000°')
+    expect(line).toContain('6.0 sm')
+    expect(line).toContain('Kurs 090° · 7 kn')
+    expect(contactIcon(c)).toBe('visibility')
+  })
+
+  it('gestopptes beschädigtes Schiff wird als gestoppt · beschädigt angezeigt', () => {
+    const c = { source: 'visual', lost: false, lat: 50.05, lon: -15, course: 45, speed: 0, state: 'damaged' }
+    expect(formatContactLine(c, uboat)).toContain('gestoppt · beschädigt')
   })
 })

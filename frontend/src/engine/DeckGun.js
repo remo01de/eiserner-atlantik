@@ -57,6 +57,7 @@ export function manGun(store) {
   if (g.manned || g.manningUntilMs) return { ok: true, message: 'bereits besetzt' }
   g.manningUntilMs = store.campaign.worldTimeMs + GUN.manningMs
   store.addLog('Geschützbedienung an Deck! Munition mannen.')
+  store.$audio?.voice?.('gun_manning', { priority: 0 })
   return { ok: true, message: 'Bedienung geht an Deck' }
 }
 
@@ -232,6 +233,7 @@ export function updateDeckGun(store) {
     g.manningUntilMs = null
     g.manned = true
     store.addLog(`Geschütz klar! ${g.ammo} Schuss an Bord.`)
+    store.$audio?.voice?.('gun_ready', { priority: 1 })
   }
   if ((g.manned || g.manningUntilMs) && !surfaced(store)) unmanGun(store)
   if ((g.manned || g.manningUntilMs) && store.weather.waveHeightMeters > GUN.maxWaveHeight) {

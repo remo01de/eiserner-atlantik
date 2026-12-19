@@ -1,6 +1,7 @@
 // Konvoi-Spawning, Zickzack-Kurse, BdU-Meldungen und Wetter.
 // (Zerstörer-Zustandsautomat PATROL/INVESTIGATE/ATTACK folgt in Meilenstein 4.)
 import { angleDiff, bearingDeg, distanceNm, movePosition, normalize360 } from '../utils/geo.js'
+import { nearestSeaPoint } from '../data/coastline.js'
 import { isInsideGrid } from '../utils/marineGrid.js'
 import { CONVOY_ROUTES, INDEPENDENT_ROUTES } from '../data/routes.js'
 import { ESCORT_TYPES, MERCHANT_TYPES, pickWeighted, randomEscortName, randomMerchantName } from '../data/ships.js'
@@ -119,7 +120,9 @@ function spawnConvoy(store, { initial = false } = {}) {
   const exit = exitDistance(wps)
   // Neue Geleitzüge laufen gerade ins Gebiet ein; beim Spielstart irgendwo im ersten Drittel.
   const start = initial ? entry + rand(0.1, 0.35) * (exit - entry) : entry + rand(0, 0.05) * (exit - entry)
-  const pos = pointAlongRoute(wps, start)
+  const rawPos = pointAlongRoute(wps, start)
+  const seaPos = nearestSeaPoint(rawPos.lat, rawPos.lon)
+  const pos = { ...rawPos, lat: seaPos.lat, lon: seaPos.lon }
 
   const number = ++store.director.convoyNumbers[route.prefix]
   const used = new Set()
@@ -161,7 +164,9 @@ function spawnConvoy(store, { initial = false } = {}) {
 function spawnIndependent(store) {
   const wps = pick(INDEPENDENT_ROUTES)
   const entry = entryDistance(wps)
-  const pos = pointAlongRoute(wps, entry + rand(0, 40))
+  const rawPos = pointAlongRoute(wps, entry + rand(0, 40))
+  const seaPos = nearestSeaPoint(rawPos.lat, rawPos.lon)
+  const pos = { ...rawPos, lat: seaPos.lat, lon: seaPos.lon }
   const now = store.campaign.worldTimeMs
   const ship = buildMerchants(store, 1, new Set())[0]
   ship.offsetX = 0
@@ -199,7 +204,8 @@ function sendReport(store, entity) {
   const ageH = rand(1, 3)
   const back = movePosition(entity.lat, entity.lon, normalize360(entity.baseCourse + 180), entity.speed * ageH)
   const errorNm = rand(8, 25)
-  const err = movePosition(back.lat, back.lon, rand(0, 360), rand(0, errorNm))
+  const rawErr = movePosition(back.lat, back.lon, rand(0, 360), rand(0, errorNm))
+  const err = nearestSeaPoint(rawErr.lat, rawErr.lon)
   if (!isInsideGrid(err.lat, err.lon)) return
   store.receiveRadio(
     convoyReport({
@@ -317,6 +323,9 @@ function routeDistanceOf(entity) {
 }
 
 function steerEntity(store, e, dt) {
+  // Beschädigte/sinkende Einzelfahrer (oder aufgelöste Konvois) werden ausschließlich von DamageSystem bewegt.
+  if (e.kind === 'independent' && e.ships[0] && e.ships[0].state !== 'formation') return true
+  if (e.kind === 'convoy' && e.ships.length > 0 && e.ships.every((s) => s.state !== 'formation')) return true
   const now = store.campaign.worldTimeMs
   const target = e.waypoints[e.wpIndex]
   if (!target) return false
@@ -368,7 +377,7 @@ export function updateDirector(store, dt) {
     const alive = steerEntity(store, e, dt)
     if (!alive || (!isInsideGrid(e.lat, e.lon) && e.wpIndex > 1 && now - e.spawnedMs > 12 * HOUR)) finished.push(e.id)
     else if (now >= e.nextReportMs) {
-      sendReport(store, e)
+      if (!(e.kind === 'independent' && e.ships[0]?.state !== 'formation')) sendReport(store, e)
       e.nextReportMs = e.kind === 'convoy' && Math.random() < 0.7 ? now + rand(6, 12) * HOUR : NEVER
     }
   }

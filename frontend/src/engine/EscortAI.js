@@ -9,6 +9,7 @@ import { PROFILE_FACTOR, visibilityState, visualRangeNm } from '../utils/ballist
 import { shipPose } from './shipPositions.js'
 import { emit } from './events.js'
 import { DEPTH } from './uboatSpecs.js'
+import { isLand, nearestSeaPoint } from '../data/coastline.js'
 
 export const ASDIC = { rangeNm: 3.5, halfConeDeg: 20, pingIntervalS: 4, deadZoneM: 180 }
 export const DEPTH_CHARGE = { sinkRate: 3, lethalM: 7, damageRadiusM: 60, interval: 4, perEscort: 40 }
@@ -16,6 +17,7 @@ const MIN = 60 * 1000
 const NEVER = Number.MIN_SAFE_INTEGER
 const LOOK_INTERVAL_MS = 5000
 const HUNT_DURATION_MS = 50 * MIN
+const BREAK_OFF_COOLDOWN_MS = 5 * MIN
 const MAX_CHASE_NM = 22 // weiter entfernen sich Bewacher nicht vom Geleitzug
 /** U-Boote haben ein niedriges Profil: Ausguck erkennt sie auf 60 % der Schiffssichtweite. */
 const UBOAT_SILHOUETTE = 0.6
@@ -36,6 +38,7 @@ function ensureAi(esc) {
     phase: null,
     // Achtung: Spielzeit 1941 ist negativ (vor 1970). „Nie“ = MIN_SAFE_INTEGER, nicht 0.
     huntUntilMs: NEVER,
+    breakOffUntilMs: NEVER,
     nextPingMs: NEVER,
     nextLookMs: NEVER,
     nextShotMs: NEVER,
@@ -88,16 +91,26 @@ function startAttack(store, esc, fix) {
   ai.huntUntilMs = store.campaign.worldTimeMs + HUNT_DURATION_MS
   if (firstContact && store.uboat.depthMeters > DEPTH.surfaceMax) {
     store.addLog(`ASDIC-Ortung! ${esc.name} hat uns gefasst und läuft an.`, 'alarm')
+    store.$audio?.voice?.('asdic_ping', { priority: 2 })
     store.ui.alarm = 'alarm'
     if (store.campaign.timeScale > 1) store.campaign.timeScale = 1
   }
 }
 
-function returnToConvoy(esc) {
+function returnToConvoy(esc, now = NEVER) {
   esc.aiState = 'RETURN'
   esc.ai.phase = null
   esc.ai.fix = null
   esc.ai.pattern = null
+  if (now > NEVER) esc.ai.breakOffUntilMs = now + BREAK_OFF_COOLDOWN_MS
+}
+
+function canEngageBoat(store, convoy, esc, pose) {
+  const submerged = store.uboat.depthMeters > DEPTH.surfaceMax
+  if (submerged && esc.charges <= 0) return false
+  if (distanceNm(pose.lat, pose.lon, convoy.lat, convoy.lon) > MAX_CHASE_NM - 1) return false
+  if (esc.aiState === 'RETURN' && store.campaign.worldTimeMs < (esc.ai.breakOffUntilMs ?? NEVER)) return false
+  return true
 }
 
 // ---------------------------------------------------------------------------
@@ -113,9 +126,30 @@ function steer(esc, target, speed, dt) {
 }
 
 function move(esc, dt) {
-  const p = movePosition(esc.lat, esc.lon, esc.course, esc.speed * (dt / 3600))
-  esc.lat = p.lat
-  esc.lon = p.lon
+  if (isLand(esc.lat, esc.lon)) {
+    const sea = nearestSeaPoint(esc.lat, esc.lon)
+    esc.lat = sea.lat
+    esc.lon = sea.lon
+  }
+  const dist = esc.speed * (dt / 3600)
+  if (dist <= 0) return
+  const p = movePosition(esc.lat, esc.lon, esc.course, dist)
+  if (!isLand(p.lat, p.lon)) {
+    esc.lat = p.lat
+    esc.lon = p.lon
+    return
+  }
+  // An der Küste ablenken statt festzuhängen oder über Land zu fahren
+  for (const off of [30, -30, 60, -60, 90, -90, 120, -120, 150, -150, 180]) {
+    const crs = normalize360(esc.course + off)
+    const alt = movePosition(esc.lat, esc.lon, crs, dist)
+    if (!isLand(alt.lat, alt.lon)) {
+      esc.course = crs
+      esc.lat = alt.lat
+      esc.lon = alt.lon
+      return
+    }
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -165,9 +199,10 @@ function perceive(store, convoy, esc, pose, dist) {
   // Ausguck
   if (Math.random() < sightChance(store, dist)) {
     ai.seenMs = now
-    if (esc.aiState === 'PATROL' || esc.aiState === 'RETURN') {
+    if ((esc.aiState === 'PATROL' || esc.aiState === 'RETURN') && canEngageBoat(store, convoy, esc, pose)) {
       investigate(store, esc, pose, offsetPoint(u.lat, u.lon, 0.15), 'Sichtung')
       store.addLog(`Wir sind gesichtet! ${esc.type} dreht auf uns zu.`, 'alarm')
+      store.$audio?.voice?.('spotted', { priority: 2 })
       if (store.campaign.timeScale > 1) store.campaign.timeScale = 1
       convoy.alerted = true
     } else if (esc.aiState === 'INVESTIGATE') {
@@ -175,7 +210,13 @@ function perceive(store, convoy, esc, pose, dist) {
     }
   }
   // Horchgerät: schnelle Unterwasserfahrt ist laut
-  if (u.depthMeters > DEPTH.surfaceMax && Math.abs(u.speedKnots) > 4 && dist < 1.5 && esc.aiState !== 'ATTACK') {
+  if (
+    u.depthMeters > DEPTH.surfaceMax &&
+    Math.abs(u.speedKnots) > 4 &&
+    dist < 1.5 &&
+    esc.aiState !== 'ATTACK' &&
+    canEngageBoat(store, convoy, esc, pose)
+  ) {
     if (Math.random() < 0.2 * (Math.abs(u.speedKnots) - 3)) investigate(store, esc, pose, offsetPoint(u.lat, u.lon, 0.3), 'Horchgerät')
   }
   // Blasenbahn eines Dampftorpedos
@@ -204,7 +245,12 @@ function convoyTriggers(store, convoy) {
     const err = attack.wake ? 0.4 : 1.5 // E-Torpedo hinterlässt keine Blasenbahn
     const near = escorts
       .map((s) => ({ s, pose: shipPose(convoy, s, now) }))
-      .filter((x) => x.s.aiState === 'PATROL' && distanceNm(x.pose.lat, x.pose.lon, attack.lat, attack.lon) < 9)
+      .filter(
+        (x) =>
+          x.s.aiState === 'PATROL' &&
+          (x.s.charges > 0 || store.uboat.depthMeters <= DEPTH.surfaceMax) &&
+          distanceNm(x.pose.lat, x.pose.lon, attack.lat, attack.lon) < 9,
+      )
       .sort((a, b) => distanceNm(a.pose.lat, a.pose.lon, attack.lat, attack.lon) - distanceNm(b.pose.lat, b.pose.lon, attack.lat, attack.lon))
       .slice(0, 3)
     near.forEach(({ s, pose }) => investigate(store, s, pose, offsetPoint(attack.lat, attack.lon, err), 'Torpedotreffer'))
@@ -289,7 +335,10 @@ function dropCharge(store, esc) {
   })
   if (!ai.pattern.announced) {
     ai.pattern.announced = true
-    if (store.uboat.depthMeters > DEPTH.surfaceMax) store.addLog(`Wasserbomben! ${esc.name} läuft über uns weg.`, 'alarm')
+    if (store.uboat.depthMeters > DEPTH.surfaceMax) {
+      store.addLog(`Wasserbomben! ${esc.name} läuft über uns weg.`, 'alarm')
+      store.$audio?.voice?.('depth_charges', { priority: 2 })
+    }
   }
 }
 
@@ -301,8 +350,9 @@ function behave(store, convoy, esc, dt, dist, brg) {
   if (esc.aiState === 'PATROL') return
 
   const convoyDist = distanceNm(esc.lat, esc.lon, convoy.lat, convoy.lon)
-  if (esc.aiState !== 'RETURN' && (now > ai.huntUntilMs || convoyDist > MAX_CHASE_NM || esc.charges <= 0)) {
-    returnToConvoy(esc)
+  const noSubWeapons = esc.charges <= 0 && u.depthMeters > DEPTH.surfaceMax
+  if (esc.aiState !== 'RETURN' && (now > ai.huntUntilMs || convoyDist > MAX_CHASE_NM || noSubWeapons)) {
+    returnToConvoy(esc, now)
   }
 
   if (esc.aiState === 'RETURN') {
@@ -419,6 +469,7 @@ function gunfire(store, esc, dist) {
     u.hullIntegrity = Math.max(0, u.hullIntegrity - rand(3, 9))
     u.floodingRate += rand(2, 6)
     store.addLog('Granattreffer! Schäden am Turm und Druckkörper.', 'alarm')
+    store.$audio?.voice?.('flooding', { priority: 2 })
     emit('shellHit', { lat: u.lat, lon: u.lon })
     if (u.hullIntegrity <= 0 && !store.campaign.gameOver) {
       store.campaign.gameOver = { reason: `${store.campaign.boatName} wurde von Geschützfeuer versenkt.` }
@@ -458,9 +509,11 @@ function detonate(store, dc) {
   const last = store.director.lastDcLogMs ?? NEVER
   if (severity > 0.35) {
     store.addLog(`Wasserbombe dicht am Boot! Wassereinbruch, Druckkörper ${Math.round(u.hullIntegrity)} %.`, 'alarm')
+    store.$audio?.voice?.('flooding', { priority: 2 })
     store.director.lastDcLogMs = now
   } else if (severity > 0) {
     store.addLog('Wasserbombe nahe – Lampen platzen, Ventile undicht.', 'warn')
+    store.$audio?.voice?.('depth_charges', { priority: 2 })
     store.director.lastDcLogMs = now
   } else if (d < 500 && now - last > 20000) {
     store.addLog(`Wasserbomben – Detonationen in etwa ${Math.round(d / 50) * 50} m.`, 'warn')

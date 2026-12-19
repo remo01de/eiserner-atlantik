@@ -2,6 +2,7 @@
 // Formationsplatz relativ zum Geleitzug-Mittelpunkt; beschädigte oder sinkende
 // Schiffe haben eine eigene Position.
 import { DEG, NM_PER_DEG_LAT, METERS_PER_NM } from '../utils/geo.js'
+import { isLand } from '../data/coastline.js'
 
 /** Seitliches Pendeln der Bewacher (m), rein zeitabhängig → ruckelfrei. */
 function escortWeave(ship, nowMs) {
@@ -23,8 +24,23 @@ export function shipPose(entity, ship, nowMs = 0) {
   const oy = ship.offsetY ?? 0
   const east = oy * Math.sin(h) + ox * Math.cos(h)
   const north = oy * Math.cos(h) - ox * Math.sin(h)
-  const lat = entity.lat + north / METERS_PER_NM / NM_PER_DEG_LAT
-  const lon = entity.lon + east / METERS_PER_NM / (NM_PER_DEG_LAT * Math.cos(entity.lat * DEG))
+  const cosLat = Math.max(0.15, Math.cos(entity.lat * DEG))
+  const dLat = north / METERS_PER_NM / NM_PER_DEG_LAT
+  const dLon = east / METERS_PER_NM / (NM_PER_DEG_LAT * cosLat)
+  let lat = entity.lat + dLat
+  let lon = entity.lon + dLon
+  // Formations-Offsets an engen Küsten/Inseln ins freie Wasser zurückziehen
+  if (isLand(lat, lon) && !isLand(entity.lat, entity.lon)) {
+    for (const f of [0.65, 0.35, 0]) {
+      const la = entity.lat + dLat * f
+      const lo = entity.lon + dLon * f
+      if (!isLand(la, lo)) {
+        lat = la
+        lon = lo
+        break
+      }
+    }
+  }
   return { lat, lon, course: entity.course, speed: entity.speed }
 }
 

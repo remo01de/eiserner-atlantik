@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="42%" r="60%">
+      <stop offset="0%" stop-color="#1d2426" />
+      <stop offset="100%" stop-color="#090c0d" />
+    </radialGradient>
+    <linearGradient id="brass" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#e6be72" />
+      <stop offset="55%" stop-color="#c89d54" />
+      <stop offset="100%" stop-color="#705528" />
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="96" fill="url(#bg)" />
+  <circle cx="256" cy="256" r="212" fill="none" stroke="url(#brass)" stroke-width="10" stroke-opacity="0.7" />
+  <circle cx="256" cy="256" r="192" fill="none" stroke="#313b3d" stroke-width="3" stroke-dasharray="10 12" />
+  <g transform="translate(46, 210) scale(1.31)">
+    <path d="M18 33 L46 27 L116 26 L124 14 L152 14 L156 19 L166 19 L168 15 L176 15 L178 26 L262 27 L300 32 L292 36 L24 36 Z" fill="url(#brass)" />
+    <rect x="139" y="4" width="3" height="11" fill="#e6be72" />
+    <rect x="146" y="7" width="2.2" height="8" fill="#e6be72" />
+  </g>
+  <line x1="72" y1="274" x2="440" y2="274" stroke="#9ec7a6" stroke-opacity="0.45" stroke-width="4" stroke-linecap="round" />
+  <text x="256" y="346" text-anchor="middle" font-family="sans-serif" font-weight="700" font-size="38" letter-spacing="10" fill="#e6be72">VII C · V2</text>
+</svg>
