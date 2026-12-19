@@ -1,5 +1,5 @@
 <script setup>
-import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, inject, onBeforeUnmount, onMounted, ref, watch, watchEffect } from 'vue'
 import { useQuasar } from 'quasar'
 import { useGameStore } from './stores/gameStore.js'
 import { GameLoop } from './engine/GameLoop.js'
@@ -122,6 +122,7 @@ onMounted(() => {
 })
 onBeforeUnmount(() => {
   loop.stop()
+  delete document.documentElement.dataset.lighting
 })
 
 const NOTIFY = {
@@ -152,6 +153,7 @@ async function save() {
 }
 async function loadRemote() {
   menuOpen.value = false
+  helmOpen.value = false
   try {
     await store.loadRemoteGame(store.campaign.captainName)
   } catch (err) {
@@ -161,6 +163,7 @@ async function loadRemote() {
 function load() {
   store.loadGame()
   menuOpen.value = false
+  helmOpen.value = false
 }
 function restart() {
   menuOpen.value = false
@@ -172,10 +175,19 @@ function restart() {
 const gameOver = computed(() => !!store.campaign.gameOver)
 const patrolDays = computed(() => Math.floor((store.campaign.worldTimeMs - store.campaign.startTimeMs) / 86400000))
 const redLightActive = computed(() => store.ui.redLight || store.ui.alarm === 'alarm')
+
+watchEffect(() => {
+  document.documentElement.dataset.lighting = redLightActive.value ? 'red' : 'normal'
+})
+
+// Native Top-Layer-Schublade schließen, sobald ein modaler Spiel-Dialog öffnet
+watch([gameOver, patrolSummary, menuOpen, leaderboardOpen, manualOpen], ([over, summary, menu, lb, manual]) => {
+  if (over || summary || menu || lb || manual) helmOpen.value = false
+})
 </script>
 
 <template>
-  <div class="app" :class="{ shaking }" :data-lighting="redLightActive ? 'red' : 'normal'">
+  <div class="app" :class="{ shaking }">
     <TopStatusBar @menu="menuOpen = true" @end-patrol="endPatrol" />
     <main class="station">
       <KeepAlive include="MapStation">

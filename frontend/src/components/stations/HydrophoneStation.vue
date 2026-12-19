@@ -135,8 +135,8 @@ function dialDown(ev) {
 function dialMove(ev) {
   if (!drag) return
   const r = ev.currentTarget.getBoundingClientRect()
-  const x = ((ev.clientX - r.left) / r.width) * 340 - C
-  const y = ((ev.clientY - r.top) / r.height) * 340 - C
+  const x = ev.clientX - (r.left + r.width / 2)
+  const y = ev.clientY - (r.top + r.height / 2)
   listenRel.value = normalize180((Math.atan2(x, -y) * 180) / Math.PI)
 }
 function dialUp() {

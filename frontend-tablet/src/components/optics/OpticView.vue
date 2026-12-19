@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useGameStore } from '../../stores/gameStore.js'
 import ThreeViewport from '../three/ThreeViewport.vue'
 import { activeOptic, findTargetAtBearing, identify, opticFov } from '../../engine/optics.js'
@@ -283,6 +283,17 @@ function resetAhead() {
   pitch.value = 0
   HAPTIC.detent()
 }
+
+watch(available, (ok) => {
+  if (!ok) {
+    stopHold()
+    pointers.clear()
+    dragId = null
+    dragLast = null
+    pinchStartDist = null
+    pinchHandled = false
+  }
+})
 
 let ro = null
 onMounted(() => {

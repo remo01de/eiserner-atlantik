@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onBeforeUnmount, ref } from 'vue'
+import { computed, onBeforeUnmount, ref, useId } from 'vue'
 import { HAPTIC } from '../../utils/haptics.js'
 
 const props = defineProps({
@@ -14,6 +14,9 @@ const props = defineProps({
   format: { type: Function, default: (v) => String(Math.round(v)) },
 })
 const emit = defineEmits(['update:modelValue'])
+const uid = useId()
+const brassId = `dialBrassV2-${uid}`
+const knobId = `knobGradV2-${uid}`
 const knob = ref(null)
 let drag = null
 
@@ -102,17 +105,17 @@ const ticks = computed(() => {
       @pointercancel="up"
     >
       <defs>
-        <linearGradient id="dialBrassV2" x1="0" y1="0" x2="1" y2="1">
+        <linearGradient :id="brassId" x1="0" y1="0" x2="1" y2="1">
           <stop offset="0%" stop-color="#d8b26a" />
           <stop offset="55%" stop-color="#7c5d29" />
           <stop offset="100%" stop-color="#3e2d12" />
         </linearGradient>
-        <radialGradient id="knobGradV2" cx="0.38" cy="0.32">
+        <radialGradient :id="knobId" cx="0.38" cy="0.32">
           <stop offset="0%" stop-color="#343a38" />
           <stop offset="100%" stop-color="#141817" />
         </radialGradient>
       </defs>
-      <circle r="46" fill="#0b0e0e" stroke="url(#dialBrassV2)" stroke-width="2.5" />
+      <circle r="46" fill="#0b0e0e" :stroke="`url(#${brassId})`" stroke-width="2.5" />
       <line
         v-for="t in ticks"
         :key="t.a"
@@ -122,11 +125,11 @@ const ticks = computed(() => {
         :y2="-Math.cos((t.a * Math.PI) / 180) * (t.major ? 35 : 39)"
         :stroke="t.major ? '#cfc6b0' : '#555d57'"
       />
-      <circle r="30" fill="url(#knobGradV2)" stroke="#6e5628" stroke-width="1.3" />
+      <circle r="30" :fill="`url(#${knobId})`" stroke="#6e5628" stroke-width="1.3" />
       <g :transform="`rotate(${angle})`">
         <line x1="0" y1="-8" x2="0" y2="-35" stroke="var(--amber)" stroke-width="3.5" stroke-linecap="round" />
       </g>
-      <circle r="5" fill="url(#dialBrassV2)" />
+      <circle r="5" :fill="`url(#${brassId})`" />
     </svg>
     <div class="val-display mono">{{ format(modelValue) }}<small v-if="unit"> {{ unit }}</small></div>
     <div class="step-row">

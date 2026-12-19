@@ -25,7 +25,13 @@ let isOpen = false
 async function openDrawer() {
   const drawer = drawerEl.value
   const scroller = scrollerEl.value
-  if (!drawer || !scroller || isOpen) return
+  if (!drawer || !scroller) return
+  if (drawer.open) {
+    // Schließ-Animation läuft noch – sofort wieder vollständig öffnen
+    isOpen = true
+    scroller.scrollTo({ left: 0, behavior: 'auto' })
+    return
+  }
   isOpen = true
   drawer.showModal()
 
@@ -34,12 +40,14 @@ async function openDrawer() {
     await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
   }
 
+  if (!props.modelValue || !drawer.open) return
   scroller.scrollTo({ left: 0, behavior: 'auto' })
 }
 
 function closeDrawer() {
+  const drawer = drawerEl.value
   const scroller = scrollerEl.value
-  if (!scroller || !isOpen) return
+  if (!drawer || !scroller || (!isOpen && !drawer.open)) return
   scroller.scrollTo({ left: scroller.offsetWidth, behavior: 'auto' })
 }
 
@@ -118,6 +126,7 @@ onBeforeUnmount(() => {
     aria-label="Fahrstand-Steuerdock"
     @click="onDialogClick"
     @cancel="onDialogCancel"
+    @close="onDrawerClosed"
   >
     <div ref="scrollerEl" class="drawer-scroller">
       <section ref="sheetEl" class="drawer-sheet">

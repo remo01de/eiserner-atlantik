@@ -51,7 +51,10 @@ function toggleAudio() {
   audio.setEnabled(store.ui.audioEnabled)
 }
 
+const alarmRedForced = computed(() => store.ui.alarm === 'alarm')
+
 function toggleRedLight() {
+  if (alarmRedForced.value) return
   store.ui.redLight = !store.ui.redLight
 }
 </script>
@@ -123,9 +126,10 @@ function toggleRedLight() {
       <button
         type="button"
         class="lamp-switch"
-        :aria-pressed="store.ui.redLight || store.ui.alarm === 'alarm'"
+        :disabled="alarmRedForced"
+        :aria-pressed="store.ui.redLight || alarmRedForced"
         aria-label="Rotlicht-Beleuchtung umschalten (Taste L)"
-        title="Gefechtsbeleuchtung / Rotlicht (L)"
+        :title="alarmRedForced ? 'Rotlicht durch Gefechtsalarm aktiv' : 'Gefechtsbeleuchtung / Rotlicht (L)'"
         @click="toggleRedLight"
       >
         <i class="red-bulb" aria-hidden="true" />

@@ -38,13 +38,11 @@
   }
 }
 
-/* Registrierte Custom Property für scroll-gesteuerte Schubladen-Blende (top-level/unscoped) */
-@supports (animation-timeline: scroll()) {
-  @property --drawer-backdrop {
-    syntax: '<number>';
-    inherits: true;
-    initial-value: 0;
-  }
+/* Registrierte Custom Property für scroll-gesteuerte Schubladen-Blende (muss top-level stehen) */
+@property --drawer-backdrop {
+  syntax: '<number>';
+  inherits: true;
+  initial-value: 0;
 }
 
 /* Gefechts- / Nachtbeleuchtung (Rotlicht in der Zentrale) */

@@ -365,6 +365,7 @@ function applyIntercept() {
 
 function openContactIntercept(c) {
   if (c.lat == null) return
+  if (window.innerWidth <= 900) sideOpen.value = false
   applyFocus({ lat: c.lat, lon: c.lon })
   intercept.value = { type: 'contact', id: c.entityId }
   ruler.value = null
@@ -377,6 +378,7 @@ function contactLine(c) {
 
 function focusContact(c) {
   if (c.lat == null) return
+  if (window.innerWidth <= 900) sideOpen.value = false
   applyFocus({ lat: c.lat, lon: c.lon })
   HAPTIC.tap()
 }
@@ -511,8 +513,22 @@ const toolHint = computed(() => {
       </div>
     </div>
 
+    <!-- Backdrop zum Schließen der Seitenleiste auf schmalen Viewports -->
+    <div v-show="sideOpen" class="side-backdrop" aria-hidden="true" @click="sideOpen = false; HAPTIC.tap()" />
+
     <!-- Klappbare rechte Taktik-Tafel (Kontakte, Wegpunkte, Schnellzugriff Fahrstand) -->
     <aside v-show="sideOpen" class="side" aria-label="Taktik-Übersicht">
+      <div class="side-head">
+        <span class="label text-brass">Taktik-Übersicht</span>
+        <button
+          type="button"
+          class="side-close touch-btn"
+          aria-label="Seitenleiste schließen"
+          @click="sideOpen = false; HAPTIC.tap()"
+        >
+          <q-icon name="close" size="20px" aria-hidden="true" />
+        </button>
+      </div>
       <button type="button" class="helm-shortcut touch-btn" @click="HAPTIC.detent(); emit('open-helm')">
         <q-icon name="tune" size="22px" class="text-brass" />
         <div class="hs-text">
@@ -788,6 +804,7 @@ canvas { display: block; touch-action: none; }
 }
 
 /* Rechte Taktik-Seitenleiste */
+.side-backdrop { display: none; }
 .side {
   width: 310px;
   flex-shrink: 0;
@@ -800,6 +817,24 @@ canvas { display: block; touch-action: none; }
   gap: 10px;
   background: linear-gradient(180deg var(--in-oklab), var(--bg), var(--bg-deep));
   border-left: 2px solid var(--line-strong);
+}
+.side-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.side-close {
+  min-inline-size: 44px;
+  min-block-size: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--bg-deep);
+  color: var(--text);
+  border: 1px solid var(--brass-dim);
+  border-radius: 5px;
+  cursor: pointer;
 }
 .helm-shortcut {
   display: flex;
@@ -893,6 +928,13 @@ canvas { display: block; touch-action: none; }
 }
 
 @media (max-width: 900px) {
+  .side-backdrop {
+    display: block;
+    position: absolute;
+    inset: 0;
+    z-index: 24;
+    background: rgba(0, 0, 0, 0.45);
+  }
   .side {
     position: absolute;
     top: 0;

@@ -132,8 +132,8 @@ function dialDown(ev) {
 function dialMove(ev) {
   if (!dialDrag) return
   const r = ev.currentTarget.getBoundingClientRect()
-  const x = ((ev.clientX - r.left) / r.width) * 340 - C
-  const y = ((ev.clientY - r.top) / r.height) * 340 - C
+  const x = ev.clientX - (r.left + r.width / 2)
+  const y = ev.clientY - (r.top + r.height / 2)
   listenRel.value = normalize180((Math.atan2(x, -y) * 180) / Math.PI)
 }
 function dialUp() {
@@ -357,7 +357,7 @@ const levelPct = computed(() => Math.min(100, Math.sqrt(reading.value.level) * 1
 }
 .panel { display: flex; flex-direction: column; min-height: 0; }
 .dial-scroll { flex: 1; overflow-y: auto; overscroll-behavior: contain; }
-.dial { width: 100%; max-height: 310px; padding: 8px; cursor: grab; touch-action: none; }
+.dial { display: block; width: 100%; max-width: 310px; aspect-ratio: 1; margin-inline: auto; padding: 8px; cursor: grab; touch-action: none; }
 .t { font-family: var(--font-mono); font-size: 9.5px; fill: #6b7f92; pointer-events: none; }
 .bow { font-family: var(--font-label); font-size: 11px; fill: #64748b; letter-spacing: 0.1em; text-transform: uppercase; pointer-events: none; }
 .readout { padding: 6px 14px 14px; display: flex; flex-direction: column; gap: 10px; }

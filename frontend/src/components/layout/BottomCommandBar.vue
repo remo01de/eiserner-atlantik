@@ -19,6 +19,13 @@ const lotText = computed(() => {
   const w = store.environment.waterDepthMeters ?? 2000
   return w >= 500 ? '>500 m' : `${Math.round(w)} m`
 })
+const lotTitle = computed(() => {
+  const w = store.environment.waterDepthMeters ?? 2000
+  const uk = store.environment.underKeelMeters ?? 1995
+  return w >= 500
+    ? 'Atlas-Echolot: Tiefsee (> 500 m)'
+    : `Atlas-Echolot: Wassertiefe ${Math.round(w)} m · Wasser unter dem Kiel ${Math.round(uk)} m`
+})
 const lotClass = computed(() => {
   const lvl = store.environment.shallowWarning
   if (lvl === 'danger') return 'text-red'
@@ -76,10 +83,7 @@ const commands = [
         <span class="label">Tiefe</span>
         <span class="mono" :class="store.uboat.depthMeters > crush ? 'text-red' : 'text-cyan'">{{ depthText }}</span>
       </div>
-      <div
-        class="gauge"
-        :title="store.environment.waterDepthMeters >= 500 ? 'Atlas-Echolot: Tiefsee (> 500 m)' : `Atlas-Echolot: Wassertiefe ${store.environment.waterDepthMeters} m · Wasser unter dem Kiel ${Math.round(store.environment.underKeelMeters)} m`"
-      >
+      <div class="gauge" :title="lotTitle">
         <span class="label">Echolot</span>
         <span class="mono" :class="lotClass">{{ lotText }}</span>
       </div>

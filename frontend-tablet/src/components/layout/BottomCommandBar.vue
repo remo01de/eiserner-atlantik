@@ -43,9 +43,9 @@ function doSurface() {
 }
 
 function doFire() {
+  HAPTIC.tap()
   if (gunActive.value) store.fireDeckGun()
   else store.fireTorpedo()
-  HAPTIC.fire()
 }
 </script>
 

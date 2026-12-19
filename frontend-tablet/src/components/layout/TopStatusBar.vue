@@ -79,7 +79,10 @@ function toggleAudio() {
   HAPTIC.tap()
 }
 
+const alarmRedForced = computed(() => store.ui.alarm === 'alarm')
+
 function toggleRedLight() {
+  if (alarmRedForced.value) return
   store.ui.redLight = !store.ui.redLight
   HAPTIC.tap()
 }
@@ -146,9 +149,11 @@ function toggleRedLight() {
       <button
         type="button"
         class="icon-pill touch-btn"
-        :class="{ red: store.ui.redLight || store.ui.alarm === 'alarm' }"
-        :aria-pressed="store.ui.redLight || store.ui.alarm === 'alarm'"
+        :class="{ red: store.ui.redLight || alarmRedForced }"
+        :disabled="alarmRedForced"
+        :aria-pressed="store.ui.redLight || alarmRedForced"
         aria-label="Rotlicht umschalten"
+        :title="alarmRedForced ? 'Rotlicht durch Gefechtsalarm aktiv' : 'Rotlicht umschalten'"
         @click="toggleRedLight"
       >
         <i class="red-bulb" aria-hidden="true" />

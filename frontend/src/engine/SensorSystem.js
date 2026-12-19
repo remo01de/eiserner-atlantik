@@ -60,7 +60,7 @@ function buildSensorTargets(store) {
         lon: e.lon,
         course: e.course,
         speed: e.speed,
-        ships: formationShips.length || e.ships.length,
+        ships: formationShips.length,
         escorts: e.escorts.length,
         state: 'formation',
         noisy: e.speed >= 0.2 || e.escorts.length > 0 || e.ships.some((s) => s.state === 'sinking'),

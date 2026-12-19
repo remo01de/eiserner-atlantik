@@ -1,5 +1,5 @@
 <script setup>
-import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, inject, onBeforeUnmount, onMounted, ref, watch, watchEffect } from 'vue'
 import { useQuasar } from 'quasar'
 import { useGameStore } from './stores/gameStore.js'
 import { GameLoop } from './engine/GameLoop.js'
@@ -120,6 +120,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   loop.stop()
   window.removeEventListener('keydown', onKey)
+  delete document.documentElement.dataset.lighting
 })
 
 // --- Tastatur ---------------------------------------------------------------
@@ -137,7 +138,9 @@ function onKey(ev) {
     case 't': store.alarmDive(); break
     case 'p': store.periscopeDepth(); break
     case 's': store.surface(); break
-    case 'l': store.ui.redLight = !store.ui.redLight; break
+    case 'l':
+      if (store.ui.alarm !== 'alarm') store.ui.redLight = !store.ui.redLight
+      break
     case ' ':
       ev.preventDefault()
       if (store.ui.station === 'bridge' && store.optics.gunMode) store.fireDeckGun()
@@ -191,10 +194,13 @@ function restart() {
 const gameOver = computed(() => !!store.campaign.gameOver)
 const patrolDays = computed(() => Math.floor((store.campaign.worldTimeMs - store.campaign.startTimeMs) / 86400000))
 const redLightActive = computed(() => store.ui.redLight || store.ui.alarm === 'alarm')
+watchEffect(() => {
+  document.documentElement.dataset.lighting = redLightActive.value ? 'red' : 'normal'
+})
 </script>
 
 <template>
-  <div class="app" :class="{ shaking }" :data-lighting="redLightActive ? 'red' : 'normal'">
+  <div class="app" :class="{ shaking }">
     <TopStatusBar @menu="menuOpen = true" @end-patrol="endPatrol" />
     <main class="station">
       <KeepAlive include="MapStation">

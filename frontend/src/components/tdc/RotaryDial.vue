@@ -1,5 +1,5 @@
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, ref, useId } from 'vue'
 
 const props = defineProps({
   modelValue: { type: Number, required: true },
@@ -14,6 +14,9 @@ const props = defineProps({
   format: { type: Function, default: (v) => String(Math.round(v)) },
 })
 const emit = defineEmits(['update:modelValue'])
+const uid = useId()
+const brassId = `dialBrass-${uid}`
+const knobId = `knobGrad-${uid}`
 const knob = ref(null)
 let drag = null
 
@@ -80,28 +83,28 @@ const ticks = computed(() => {
     <div class="label">{{ label }}</div>
     <svg ref="knob" viewBox="-50 -50 100 100" @pointerdown="down" @pointermove="move" @pointerup="up" @wheel.prevent="wheel">
       <defs>
-        <linearGradient id="dialBrass" x1="0" y1="0" x2="1" y2="1">
+        <linearGradient :id="brassId" x1="0" y1="0" x2="1" y2="1">
           <stop offset="0%" stop-color="#d8b26a" />
           <stop offset="55%" stop-color="#7c5d29" />
           <stop offset="100%" stop-color="#3e2d12" />
         </linearGradient>
-        <radialGradient id="knobGrad" cx="0.38" cy="0.32">
+        <radialGradient :id="knobId" cx="0.38" cy="0.32">
           <stop offset="0%" stop-color="#343a38" />
           <stop offset="100%" stop-color="#141817" />
         </radialGradient>
       </defs>
-      <circle r="46" fill="#0b0e0e" stroke="url(#dialBrass)" stroke-width="2.5" />
+      <circle r="46" fill="#0b0e0e" :stroke="`url(#${brassId})`" stroke-width="2.5" />
       <line
         v-for="t in ticks" :key="t.a"
         :x1="Math.sin((t.a * Math.PI) / 180) * 43" :y1="-Math.cos((t.a * Math.PI) / 180) * 43"
         :x2="Math.sin((t.a * Math.PI) / 180) * (t.major ? 36 : 39)" :y2="-Math.cos((t.a * Math.PI) / 180) * (t.major ? 36 : 39)"
         :stroke="t.major ? '#cfc6b0' : '#555d57'"
       />
-      <circle r="30" fill="url(#knobGrad)" stroke="#6e5628" stroke-width="1.2" />
+      <circle r="30" :fill="`url(#${knobId})`" stroke="#6e5628" stroke-width="1.2" />
       <g :transform="`rotate(${angle})`">
         <line x1="0" y1="-8" x2="0" y2="-34" stroke="var(--amber)" stroke-width="3" stroke-linecap="round" />
       </g>
-      <circle r="4.5" fill="url(#dialBrass)" />
+      <circle r="4.5" :fill="`url(#${brassId})`" />
     </svg>
     <div class="value">
       <button @click="nudge(-1)">−</button>

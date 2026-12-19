@@ -5,7 +5,10 @@ import { GameLoop } from '../src/engine/GameLoop.js'
 import { beamReading } from '../src/engine/acoustics.js'
 import { DEEP_WATER_M, distanceToCoastNm, isLand, KEEL_DRAFT_M, nearestSeaPoint, underKeelClearance, waterDepthMeters } from '../src/data/coastline.js'
 import { CONVOY_ROUTES, INDEPENDENT_ROUTES } from '../src/data/routes.js'
-import { moveEntity } from '../src/engine/PhysicsEngine.js'
+import { moveEntity, updateUboat } from '../src/engine/PhysicsEngine.js'
+import { updateShips } from '../src/engine/DamageSystem.js'
+import { updateSensors } from '../src/engine/SensorSystem.js'
+import { DEPTH, orderKnots } from '../src/engine/uboatSpecs.js'
 import { shipPose } from '../src/engine/shipPositions.js'
 import { bearingDeg, distanceNm, movePosition } from '../src/utils/geo.js'
 
@@ -229,6 +232,65 @@ describe('Simulation (headless)', () => {
     store.setTelegraph('ak')
     loop.advance(3 * HOUR)
     expect(store.uboat.waypoints.length).toBe(0)
+  })
+
+  it('Geleitzug mit Bewachern springt nicht zum Nachzügler und zählt Nachzügler nicht doppelt', () => {
+    loop.advance(10)
+    const convoy = store.entities.find((e) => e.kind === 'convoy')
+    const anchorLat = convoy.lat
+    const anchorLon = convoy.lon
+    // Alle Handelsschiffe weit zurückgefallen als Nachzügler markieren, Bewacher bleiben aktiv
+    for (const s of convoy.ships) {
+      s.state = 'damaged'
+      s.lat = anchorLat - 0.5
+      s.lon = anchorLon - 0.5
+      s.course = convoy.course
+      s.speed = 2
+    }
+    updateShips(store, 10)
+    expect(convoy.lat).toBeCloseTo(anchorLat, 4)
+    expect(convoy.lon).toBeCloseTo(anchorLon, 4)
+
+    store.uboat.lat = anchorLat + 0.01
+    store.uboat.lon = anchorLon
+    updateSensors(store)
+    const convoyContact = store.contacts.find((c) => c.entityId === convoy.id)
+    expect(convoyContact).toBeDefined()
+    expect(convoyContact.ships).toBe(0)
+    expect(convoyContact.escorts).toBe(convoy.escorts.length)
+  })
+
+  it('Alt-Spielstand ohne ship.state bewegt Einzelfahrer weiterhin normal', () => {
+    loop.advance(10)
+    const ind = store.entities.find((e) => e.kind === 'independent')
+    delete ind.ships[0].state
+    const startLat = ind.lat
+    const startLon = ind.lon
+    loop.advance(600)
+    expect(distanceNm(startLat, startLon, ind.lat, ind.lon)).toBeGreaterThan(0.5)
+  })
+
+  it('Grundberührung im sehr flachen Wasser synchronisiert Telegraf beim Auftauchen', () => {
+    // Punkt mit Wassertiefe <= 6 m (so dass maxSafeDepth <= 1 m <= DEPTH.surfaceMax) suchen
+    let shallow = null
+    for (let lat = 47.4; lat <= 48.0 && !shallow; lat += 0.004) {
+      for (let lon = -4.2; lon <= -2.8 && !shallow; lon += 0.004) {
+        if (isLand(lat, lon)) continue
+        const wd = waterDepthMeters(lat, lon)
+        if (wd - KEEL_DRAFT_M <= DEPTH.surfaceMax) shallow = { lat, lon, wd }
+      }
+    }
+    expect(shallow).not.toBeNull()
+    store.uboat.lat = shallow.lat
+    store.uboat.lon = shallow.lon
+    store.uboat.depthMeters = 10
+    store.uboat.targetDepthMeters = 10
+    store.setTelegraph('ak')
+    expect(store.uboat.targetSpeedKnots).toBe(orderKnots('ak', true))
+    store._lastSounding = null
+    updateUboat(store, 1)
+    expect(store.uboat.depthMeters).toBeLessThanOrEqual(DEPTH.surfaceMax)
+    expect(store.uboat.targetSpeedKnots).toBe(orderKnots('ak', false))
   })
 
   it('läuft 4 Spieltage stabil und erzeugt Kontakte und Funksprüche', () => {

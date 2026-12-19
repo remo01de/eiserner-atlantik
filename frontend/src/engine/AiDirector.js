@@ -324,8 +324,8 @@ function routeDistanceOf(entity) {
 
 function steerEntity(store, e, dt) {
   // Beschädigte/sinkende Einzelfahrer (oder aufgelöste Konvois) werden ausschließlich von DamageSystem bewegt.
-  if (e.kind === 'independent' && e.ships[0] && e.ships[0].state !== 'formation') return true
-  if (e.kind === 'convoy' && e.ships.length > 0 && e.ships.every((s) => s.state !== 'formation')) return true
+  if (e.kind === 'independent' && e.ships[0]?.state && e.ships[0].state !== 'formation') return true
+  if (e.kind === 'convoy' && (!e.escorts || e.escorts.length === 0) && e.ships.length > 0 && e.ships.every((s) => s.state && s.state !== 'formation')) return true
   const now = store.campaign.worldTimeMs
   const target = e.waypoints[e.wpIndex]
   if (!target) return false
@@ -377,7 +377,7 @@ export function updateDirector(store, dt) {
     const alive = steerEntity(store, e, dt)
     if (!alive || (!isInsideGrid(e.lat, e.lon) && e.wpIndex > 1 && now - e.spawnedMs > 12 * HOUR)) finished.push(e.id)
     else if (now >= e.nextReportMs) {
-      if (!(e.kind === 'independent' && e.ships[0]?.state !== 'formation')) sendReport(store, e)
+      if (!(e.kind === 'independent' && e.ships[0]?.state && e.ships[0].state !== 'formation')) sendReport(store, e)
       e.nextReportMs = e.kind === 'convoy' && Math.random() < 0.7 ? now + rand(6, 12) * HOUR : NEVER
     }
   }

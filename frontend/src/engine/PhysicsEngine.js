@@ -151,8 +151,17 @@ export function updateUboat(store, dt) {
   if (sounding.waterDepth < DEEP_WATER_M && u.depthMeters > 0) {
     const maxSafeDepth = Math.max(0, sounding.waterDepth - KEEL_DRAFT_M)
     if (u.depthMeters > maxSafeDepth) {
+      const wasSub = u.depthMeters > DEPTH.surfaceMax
       u.depthMeters = maxSafeDepth
-      if (u.targetDepthMeters > maxSafeDepth) u.targetDepthMeters = Math.floor(maxSafeDepth)
+      if (u.targetDepthMeters > maxSafeDepth) {
+        u.targetDepthMeters = maxSafeDepth <= DEPTH.surfaceMax ? 0 : Math.floor(maxSafeDepth)
+      }
+      if (wasSub && u.depthMeters <= DEPTH.surfaceMax) {
+        u.periscopeRaised = false
+        store.syncTelegraph()
+        store.addLog('Boot ist aufgetaucht – Diesel klar.')
+        store.$audio?.voice?.('surfaced', { priority: 0 })
+      }
       if (!store._seabedWarned) {
         const scrape = Math.abs(u.speedKnots) > 3.5 ? Math.min(4, Math.round(Math.abs(u.speedKnots) * 0.5)) : 0
         if (scrape > 0) u.hullIntegrity = Math.max(Math.min(10, u.hullIntegrity), u.hullIntegrity - scrape)

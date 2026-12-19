@@ -17,17 +17,22 @@ function detach(ship, pose) {
   }
 }
 
-/** Hält die Container-Position eines Einzelfahrers (oder vollständig aufgelösten Geleitzugs) synchron zum echten Schiff. */
+/** Hält die Container-Position eines Einzelfahrers (oder vollständig bewacherlosen Geleitzugs) synchron zum echten Schiff. */
 function syncEntityWithShips(entity) {
   if (entity.kind === 'independent' && entity.ships.length === 1) {
     const s = entity.ships[0]
-    if (s.state !== 'formation' && s.lat != null) {
+    if (s.state && s.state !== 'formation' && s.lat != null) {
       entity.lat = s.lat
       entity.lon = s.lon
       entity.course = s.course
       entity.speed = s.speed
     }
-  } else if (entity.kind === 'convoy' && entity.ships.length > 0 && entity.ships.every((s) => s.state !== 'formation' && s.lat != null)) {
+  } else if (
+    entity.kind === 'convoy' &&
+    (!entity.escorts || entity.escorts.length === 0) &&
+    entity.ships.length > 0 &&
+    entity.ships.every((s) => s.state && s.state !== 'formation' && s.lat != null)
+  ) {
     const s = entity.ships[0]
     entity.lat = s.lat
     entity.lon = s.lon
