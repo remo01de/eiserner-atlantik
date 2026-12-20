@@ -6,7 +6,8 @@ const vertexShader = /* glsl */ `
     vec4 wp = modelMatrix * vec4(position, 1.0);
     vDir = normalize(wp.xyz - cameraPosition);
     gl_Position = projectionMatrix * viewMatrix * wp;
-    gl_Position.z = gl_Position.w; // immer ganz hinten
+    // Knapp vor der Far Plane (hinter 45-km-Horizont, schützt iPad/Metal vor z>w Clipping)
+    gl_Position.z = gl_Position.w * 0.999999;
   }
 `
 
@@ -19,6 +20,21 @@ const fragmentShader = /* glsl */ `
   uniform vec3 uSunColor;
   uniform float uSunVisible;
   varying vec3 vDir;
+
+  float hashCell(vec2 p) {
+    vec3 q = fract(vec3(p.xyx) * 0.1031);
+    q += dot(q, q.yzx + 33.33);
+    return fract((q.x + q.y) * q.z);
+  }
+
+  float cloudNoise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(hashCell(i), hashCell(i + vec2(1.0, 0.0)), f.x),
+               mix(hashCell(i + vec2(0.0, 1.0)), hashCell(i + vec2(1.0, 1.0)), f.x), f.y);
+  }
+
   void main() {
     vec3 d = normalize(vDir);
     float h = clamp(d.y, 0.0, 1.0);
@@ -26,6 +42,18 @@ const fragmentShader = /* glsl */ `
     float s = max(dot(d, uSunDir), 0.0);
     col += uSunColor * pow(s, 12.0) * 0.35 * uSunVisible;
     col += uSunColor * smoothstep(0.99955, 0.9998, s) * 4.0 * uSunVisible * (1.0 - uFog * 0.8);
+    // Flache Wolkenbank mit weichen Rändern, nur oberhalb des Dunstbands.
+    float light = smoothstep(0.025, 0.28, max(uHorizon.r, uHorizon.b));
+    float cloudFade = light * smoothstep(0.035, 0.23, h) * (1.0 - smoothstep(0.35, 0.8, uFog));
+    if (cloudFade > 0.005) {
+      vec2 p = d.xz / (h + 0.2);
+      p = p * vec2(2.1, 3.4) + vec2(4.0, 11.0);
+      float layer = 0.72 * cloudNoise(p) + 0.28 * cloudNoise(p * 2.7 + 7.0);
+      float cover = smoothstep(0.44, 0.68, layer);
+      vec3 cloud = mix(uFogColor * 0.78, uHorizon * 1.36, smoothstep(0.47, 0.77, layer));
+      cloud += uSunColor * (0.14 * pow(s, 5.0) * uSunVisible);
+      col = mix(col, cloud, cover * cloudFade * 0.72);
+    }
     // Dunst am Horizont, unter dem Horizont Nebelfarbe
     float haze = 1.0 - smoothstep(0.0, 0.12 + 0.5 * uFog, d.y);
     col = mix(col, uFogColor, clamp(haze + uFog * 0.55, 0.0, 1.0));
@@ -48,7 +76,9 @@ export function createSky() {
     uniforms, vertexShader, fragmentShader, side: THREE.BackSide, depthWrite: false,
   })
   const mesh = new THREE.Mesh(new THREE.SphereGeometry(40000, 48, 24), material)
-  mesh.renderOrder = -10
+  // Der Himmel liegt auf der Far Plane. Opaque Geometrie füllt zuerst den Tiefenpuffer,
+  // sodass Wasser und Schiffe den aufwendigeren Himmel-Shader verdecken.
+  mesh.renderOrder = 10
   mesh.frustumCulled = false
 
   // Sterne

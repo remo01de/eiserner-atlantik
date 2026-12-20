@@ -1,17 +1,20 @@
 import * as THREE from 'three'
 import { WAVE_COUNT, WAVE_PHASES } from './waves.js'
 
+const WAVE_FADE_END = 3500
+const OCEAN_RADIUS = 45000
+
 /**
- * Radiales Gitter: dicht am Betrachter, nach außen exponentiell gröber (bis ~45 km).
+ * Dichtes Gitter im Wellenbereich, ein flacher Ring bis zum Horizont.
  */
-function radialGeometry(segments = 160, inner = 1.2, growth = 1.045, maxRadius = 45000) {
+function radialGeometry(segments = 160, inner = 1.2, growth = 1.045) {
   const radii = [0]
   let r = inner
-  while (r < maxRadius) {
+  while (r < WAVE_FADE_END) {
     radii.push(r)
     r *= growth
   }
-  radii.push(maxRadius)
+  radii.push(WAVE_FADE_END, OCEAN_RADIUS)
   const positions = []
   const indices = []
   positions.push(0, 0, 0)
@@ -52,13 +55,15 @@ const vertexShader = /* glsl */ `
     vec4 wp = modelMatrix * vec4(position, 1.0);
     vec2 p = vec2(wp.x, -wp.z) + uOffset;
     float dist = length(wp.xz - cameraPosition.xz);
-    float fade = 1.0 - smoothstep(900.0, 3500.0, dist);
     float h = 0.0;
-    for (int i = 0; i < WAVES; i++) {
-      vec4 w = uWaves[i];
-      h += w.z * sin(dot(w.xy, p) - w.w * uTime + uPhases[i]);
+    if (dist < ${WAVE_FADE_END.toFixed(1)}) {
+      for (int i = 0; i < WAVES; i++) {
+        vec4 w = uWaves[i];
+        h += w.z * sin(dot(w.xy, p) - w.w * uTime + uPhases[i]);
+      }
+      h *= 1.0 - smoothstep(900.0, ${WAVE_FADE_END.toFixed(1)}, dist);
     }
-    wp.y += h * fade;
+    wp.y += h;
     vHeight = h;
     vPlane = p;
     vWorld = wp.xyz;
@@ -88,10 +93,20 @@ const fragmentShader = /* glsl */ `
   varying float vHeight;
   varying vec2 vPlane;
 
+  void writeColor(vec3 color) {
+    gl_FragColor = vec4(color, 1.0);
+    #include <colorspace_fragment>
+  }
+
   void main() {
     float dist = length(vWorld.xz - cameraPosition.xz);
     // Meter pro Pixel am Boden: Wellen, die kleiner als ~3 Pixel werden, ausblenden (gegen Moiré)
     float footprint = max(length(fwidth(vPlane)), 1e-4);
+    float fog = smoothstep(uFogNear, uFogFar, dist);
+    if (fog >= 1.0) {
+      writeColor(uFogColor);
+      return;
+    }
     vec2 slope = vec2(0.0);
     for (int i = 0; i < WAVES; i++) {
       vec4 w = uWaves[i];
@@ -101,10 +116,12 @@ const fragmentShader = /* glsl */ `
       slope += c * w.xy * aa;
     }
     // feine Kräuselung nur für die Normalen, nur in der Nähe
-    vec2 q = vPlane * 0.9;
     float rippleAA = 1.0 - smoothstep(0.04, 0.2, footprint * 0.35);
-    slope += 0.035 * rippleAA * vec2(cos(q.x * 1.7 + uTime * 1.3) + cos((q.x + q.y) * 2.3 - uTime * 1.9),
-                                     cos(q.y * 1.9 - uTime * 1.1) + cos((q.x - q.y) * 2.1 + uTime * 1.6));
+    if (rippleAA > 0.0) {
+      vec2 q = vPlane * 0.9;
+      slope += 0.035 * rippleAA * vec2(cos(q.x * 1.7 + uTime * 1.3) + cos((q.x + q.y) * 2.3 - uTime * 1.9),
+                                       cos(q.y * 1.9 - uTime * 1.1) + cos((q.x - q.y) * 2.1 + uTime * 1.6));
+    }
     // Weltnormale (x = Ost, y = oben, z = −Nord)
     vec3 N = normalize(vec3(-slope.x, 1.0, slope.y));
     vec3 V = normalize(cameraPosition - vWorld);
@@ -116,17 +133,24 @@ const fragmentShader = /* glsl */ `
     float crest = clamp(vHeight / max(uAmplitude, 0.05) * 0.5 + 0.5, 0.0, 1.0);
     vec3 body = mix(uDeep, uShallow, crest * 0.6) * (0.18 + 0.82 * uDaylight);
     vec3 col = mix(body, sky, fresnel);
-    float spec = pow(max(dot(R, uSunDir), 0.0), 380.0) * uSunStrength;
-    col += uSunColor * spec * 2.5;
-    // Schaumkronen bei Wind
+    if (uSunStrength > 0.0) {
+      float sunDot = max(dot(R, uSunDir), 0.0);
+      float spec = 2.1 * pow(sunDot, 380.0) + 0.35 * pow(sunDot, 85.0);
+      col += uSunColor * spec * uSunStrength;
+    }
+    // Schaumdetails nur dort berechnen, wo die Krone sichtbar ist.
     float foamMask = smoothstep(0.72, 0.95, crest) * uFoam;
-    float noise = 0.5 + 0.5 * sin(vPlane.x * 0.9 + sin(vPlane.y * 0.7)) * sin(vPlane.y * 1.1 - uTime * 0.6);
-    float foamAA = 1.0 - smoothstep(0.1, 0.5, footprint * 0.15);
-    col = mix(col, vec3(0.85, 0.88, 0.9) * (0.25 + 0.75 * uDaylight), foamMask * mix(0.35, noise, foamAA) * (0.3 + 0.7 * foamAA));
-    float fog = smoothstep(uFogNear, uFogFar, dist);
+    if (foamMask > 0.0) {
+      float foamAA = 1.0 - smoothstep(0.1, 0.5, footprint * 0.15);
+      float noise = 0.35;
+      if (foamAA > 0.0) {
+        noise = 0.5 + 0.5 * sin(vPlane.x * 0.9 + sin(vPlane.y * 0.7)) * sin(vPlane.y * 1.1 - uTime * 0.6);
+      }
+      col = mix(col, vec3(0.85, 0.88, 0.9) * (0.25 + 0.75 * uDaylight),
+                foamMask * mix(0.35, noise, foamAA) * (0.3 + 0.7 * foamAA));
+    }
     col = mix(col, uFogColor, fog);
-    gl_FragColor = vec4(col, 1.0);
-    #include <colorspace_fragment>
+    writeColor(col);
   }
 `
 
