@@ -13,6 +13,10 @@ import { updateWolfpack } from '../src/engine/WolfpackSystem.js'
 import { fireTorpedo, isOpticMeasurementActive, tdcAutoFill, tdcSetValue, tdcTakeOptics, tubeName, updateTdc } from '../src/engine/TorpedoSystem.js'
 import { updateShips } from '../src/engine/DamageSystem.js'
 import { updateDirector } from '../src/engine/AiDirector.js'
+import { updateUboat } from '../src/engine/PhysicsEngine.js'
+import { orderKnots } from '../src/engine/uboatSpecs.js'
+import { syncTutorialProgress } from '../src/engine/tutorial.js'
+import { bearingDeg, normalize180 } from '../src/utils/geo.js'
 import { formatEta } from '../src/utils/format.js'
 
 describe('P3 Langzeitmotivation: Besatzung, Schäden, Kampagne, Wolfspack & Realismus', () => {
@@ -286,8 +290,16 @@ describe('P3 Langzeitmotivation: Besatzung, Schäden, Kampagne, Wolfspack & Real
     updateTdc(store)
     expect(isOpticMeasurementActive(store)).toBe(false)
 
-    // Sehrohr ausfahren bei aktivem Sichtkontakt -> sofort wieder optisch gemessen und nachgeführt
+    // Sehrohr ausfahren, aber 46° neben das Ziel gerichtet -> weiterhin fortgeschrieben, nicht aktiv gemessen
+    const shipBearing = bearingDeg(store.uboat.lat, store.uboat.lon, ship.lat, ship.lon)
     store.uboat.periscopeRaised = true
+    store.optics.periscopeYaw = normalize180(shipBearing + 46 - store.uboat.heading)
+    updateTdc(store)
+    expect(isOpticMeasurementActive(store)).toBe(false)
+    expect(store.uboat.tdc.targetCourse).toBe(6)
+
+    // Sehrohr auf das Ziel richten -> sofort wieder optisch gemessen und nachgeführt
+    store.optics.periscopeYaw = normalize180(shipBearing - store.uboat.heading)
     updateTdc(store)
     expect(isOpticMeasurementActive(store)).toBe(true)
     expect(store.uboat.tdc.targetCourse).toBe(351)
@@ -296,5 +308,41 @@ describe('P3 Langzeitmotivation: Besatzung, Schäden, Kampagne, Wolfspack & Real
     store.campaign.worldTimeMs += 30 * 1000
     updateTdc(store)
     expect(isOpticMeasurementActive(store)).toBe(false)
+  })
+
+  it('bremst beim Alarmtauchen zügig ab, hält Nenn-Fahrstufen je Bootstyp ein und drosselt Zeitraffer bei BdU-Funk', () => {
+    const store = useGameStore()
+    store.newGame({ boatType: 'IXB', realism: 'standard' })
+
+    // Typ IX B: Nennfahrt AK = 18,2 kn und tatsächliche Fahrt übersteigt Nennfahrt nicht
+    expect(orderKnots('ak', false, 'IXB')).toBe(18.2)
+    expect(orderKnots('ak', false, 'VIIC')).toBe(17.7)
+    store.setTelegraph('ak')
+    expect(store.uboat.targetSpeedKnots).toBe(18.2)
+    store.uboat.speedKnots = 18.2
+    for (let i = 0; i < 60; i++) updateUboat(store, 1)
+    expect(store.uboat.speedKnots).toBeLessThanOrEqual(18.21)
+    expect(store.uboat.speedKnots).toBeGreaterThanOrEqual(18.1)
+
+    // Alarmtauchen aus AK: nach 60 s auf Tiefe deutlich abgebremst (≤ 8 kn statt 16,7 kn)
+    store.alarmDive()
+    for (let i = 0; i < 60; i++) updateUboat(store, 1)
+    expect(store.uboat.depthMeters).toBeGreaterThan(30)
+    expect(store.uboat.speedKnots).toBeLessThanOrEqual(8.0)
+
+    // BdU-Funkspruch drosselt hohen Zeitraffer (2000x -> 1x)
+    store.campaign.timeScale = 2000
+    store.receiveRadio({ kind: 'convoy', header: 'FT 1200', cipherText: 'AAAA', plainText: 'Geleitzug gesichtet' })
+    expect(store.campaign.timeScale).toBe(1)
+
+    // Tutorial-Schritt „Sichtkontakt“ wird getaucht auf 30 m nicht automatisch abgehakt
+    store.startTutorial()
+    store.tutorial.stepIndex = 4 // Schritt 5: visual
+    store.uboat.depthMeters = 30
+    store.uboat.targetDepthMeters = 30
+    store.uboat.periscopeRaised = false
+    store.contacts.push({ entityId: store.entities[0].id, source: 'visual', lost: false, visualMs: store.campaign.worldTimeMs })
+    syncTutorialProgress(store)
+    expect(store.tutorial.stepIndex).toBe(4)
   })
 })

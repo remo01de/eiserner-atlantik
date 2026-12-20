@@ -12,7 +12,7 @@ import TdcPanel from '../tdc/TdcPanel.vue'
 </template>
 
 <style scoped>
-.tdc-station { display: flex; height: 100%; }
+.tdc-station { display: flex; height: 100%; min-height: 0; overflow: hidden; }
 .view { position: relative; flex: 1; min-width: 0; min-height: 0; }
 .panel-side { width: 380px; flex-shrink: 0; }
 @media (max-width: 1120px) {

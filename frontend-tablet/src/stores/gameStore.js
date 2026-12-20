@@ -174,7 +174,7 @@ export const useGameStore = defineStore('game', {
   getters: {
     gridLabel: (s) => gridLabel(s.uboat.lat, s.uboat.lon),
     isSubmerged: (s) => s.uboat.depthMeters > DEPTH.surfaceMax,
-    telegraphOptions: (s) => ordersFor(s.uboat.depthMeters > DEPTH.surfaceMax || s.uboat.targetDepthMeters > 0),
+    telegraphOptions: (s) => ordersFor(s.uboat.depthMeters > DEPTH.surfaceMax || s.uboat.targetDepthMeters > 0, s.campaign.boatType),
     activeContacts: (s) => s.contacts.filter((c) => !c.lost),
     /** Nächster eigener Stützpunkt in Einlaufweite (aufgetaucht), sonst null. */
     nearbyBase: (s) => {
@@ -214,14 +214,14 @@ export const useGameStore = defineStore('game', {
       const submerged = this.uboat.depthMeters > DEPTH.surfaceMax || this.uboat.targetDepthMeters > 0
       const order = translateOrder(key, submerged)
       this.uboat.telegraph = order
-      this.uboat.targetSpeedKnots = orderKnots(order, submerged)
+      this.uboat.targetSpeedKnots = orderKnots(order, submerged, this.campaign.boatType)
     },
     /** Telegraf nach Tiefenwechsel auf die passende Maschine umstellen. */
     syncTelegraph() {
       const submerged = this.uboat.depthMeters > DEPTH.surfaceMax || this.uboat.targetDepthMeters > 0
       const order = translateOrder(this.uboat.telegraph, submerged)
       this.uboat.telegraph = order
-      this.uboat.targetSpeedKnots = orderKnots(order, submerged)
+      this.uboat.targetSpeedKnots = orderKnots(order, submerged, this.campaign.boatType)
     },
     setHeading(deg) {
       this.uboat.waypoints = []
@@ -404,6 +404,10 @@ export const useGameStore = defineStore('game', {
         ...msg,
       })
       if (this.ui.station !== 'radio') this.ui.unreadRadio++
+      // Eingehende BdU-Meldungen drosseln hohen Zeitraffer auf 1x, damit keine Konvoi-Meldung überfahren wird
+      if (msg.kind !== 'own' && this.campaign.timeScale > 1) {
+        this.campaign.timeScale = 1
+      }
       this.$audio?.morse()
       if (msg.kind !== 'own') this.$audio?.voice?.('radio_incoming', { priority: 1, delayMs: 650 })
     },
@@ -643,6 +647,7 @@ export const useGameStore = defineStore('game', {
       this.uboat.tubes = freshTubes(spec.id)
       this.uboat.reserveTorpedoes = spec.reserveTorpedoes
       this.uboat.tdc.selectedTube = 1
+      this.syncTelegraph()
       updateTdc(this)
     },
     setRealism(id) {

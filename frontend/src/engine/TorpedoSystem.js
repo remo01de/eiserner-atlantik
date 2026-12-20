@@ -5,7 +5,7 @@ import { shipDimensions } from '../data/ships.js'
 import { isLand } from '../data/coastline.js'
 import { DEPTH, getRealism } from './uboatSpecs.js'
 import { allShips } from './shipPositions.js'
-import { activeOptic } from './optics.js'
+import { activeOptic, opticFov, opticTrueBearing } from './optics.js'
 import { applyTorpedoHit } from './DamageSystem.js'
 import { deptEfficiency, subsystemFactor } from './CrewSystem.js'
 import { emit } from './events.js'
@@ -53,6 +53,20 @@ function hasUsableOptic(store) {
   return true
 }
 
+/**
+ * Prüft, ob die gegebene rechtweisende Peilung im aktuellen Sichtfeld liegt.
+ * Auf der Brücke beobachten die Ausgucks rundum (360°); im Sehrohr zählt das Okular-Gesichtsfeld.
+ */
+function isTargetInOpticView(store, targetBearing) {
+  const optic = activeOptic(store)
+  if (!optic) return false
+  if (optic === 'bridge') return true
+  if (subsystemFactor(store, 'periscope') <= 0) return false
+  const scopeBearing = opticTrueBearing(store, 'periscope')
+  const halfFov = opticFov(store, 'periscope') / 2 + 4
+  return Math.abs(angleDiff(scopeBearing, targetBearing)) <= halfFov
+}
+
 function hasVisualContact(store, entityId, shipId) {
   if (!hasUsableOptic(store)) return false
   const now = store.campaign.worldTimeMs
@@ -73,11 +87,13 @@ export function isOpticMeasurementActive(store) {
   if (tdc.targetShipId) {
     const tracked = findTrackedShip(store, tdc.targetShipId)
     if (!tracked) return false
-    return hasVisualContact(store, tracked.entity.id, tracked.ship.id)
+    if (!hasVisualContact(store, tracked.entity.id, tracked.ship.id)) return false
+    const trueBrg = bearingDeg(store.uboat.lat, store.uboat.lon, tracked.pose.lat, tracked.pose.lon)
+    return isTargetInOpticView(store, trueBrg)
   }
   if (tdc.inputTimeMs == null) return false
   const ageMs = store.campaign.worldTimeMs - tdc.inputTimeMs
-  return ageMs >= 0 && ageMs <= 60 * 1000
+  return ageMs >= 0 && ageMs <= 60 * 1000 && isTargetInOpticView(store, tdc.targetBearing)
 }
 
 // ---------------------------------------------------------------------------
@@ -353,7 +369,11 @@ export function updateTdc(store) {
   let stale = Boolean(tdc.stale)
   let staleReason = tdc.staleReason ?? null
   const src = tdc.sources
-  if (tracked && hasVisualContact(store, tracked.entity.id, tracked.ship.id)) {
+  if (
+    tracked &&
+    hasVisualContact(store, tracked.entity.id, tracked.ship.id) &&
+    isTargetInOpticView(store, bearingDeg(u.lat, u.lon, tracked.pose.lat, tracked.pose.lon))
+  ) {
     const refCourse = tdc.trackedCourseRef ?? tracked.pose.course
     const refSpeed = tdc.trackedSpeedRef ?? tracked.pose.speed
     const courseDrifted = src.course !== 'default' && Math.abs(angleDiff(refCourse, tracked.pose.course)) > 8

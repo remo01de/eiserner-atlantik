@@ -78,6 +78,7 @@ function onClick(ev) {
           v-for="p in presets"
           :key="p.m"
           type="button"
+          :aria-label="`Tiefe ${p.m} Meter`"
           :aria-pressed="store.uboat.targetDepthMeters === p.m"
           @click="store.orderDepth(p.m)"
         >{{ p.label }}</button>

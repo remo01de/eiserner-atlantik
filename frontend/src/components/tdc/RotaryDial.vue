@@ -153,7 +153,7 @@ const ticks = computed(() => {
     <div class="value">
       <button
         type="button"
-        aria-label="Wert verringern"
+        :aria-label="`${label} verringern`"
         @pointerdown.prevent="startHold(-1)"
         @pointerup="stopHold"
         @pointerleave="stopHold"
@@ -177,12 +177,13 @@ const ticks = computed(() => {
         v-else
         type="button"
         class="val-btn mono"
+        :aria-label="`${label} direkt eingeben`"
         :title="`${label} direkt eingeben`"
         @click="beginEdit"
       >{{ format(modelValue) }}<small v-if="unit"> {{ unit }}</small></button>
       <button
         type="button"
-        aria-label="Wert erhöhen"
+        :aria-label="`${label} erhöhen`"
         @pointerdown.prevent="startHold(1)"
         @pointerup="stopHold"
         @pointerleave="stopHold"

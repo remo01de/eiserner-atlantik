@@ -62,7 +62,7 @@ const interceptInfo = computed(() => {
   void store.campaign.worldTimeMs
   const own = { lat: store.uboat.lat, lon: store.uboat.lon }
   const submerged = store.isSubmerged
-  const speeds = ordersFor(submerged).filter((o) => o.knots > 0)
+  const speeds = ordersFor(submerged, store.campaign.boatType).filter((o) => o.knots > 0)
   const options = speeds.map((o) => ({ order: o, sol: interceptSolution(own, target, o.knots) }))
   const selected =
     options.find((o) => o.order.key === interceptOrderKey.value && o.sol) ??
@@ -357,7 +357,7 @@ const arrivalModes = [
       <div v-if="interceptInfo" class="intercept panel">
         <div class="panel-title">
           <span>Koppel-Vektor · {{ interceptInfo.target.label }}</span>
-          <q-btn flat dense round size="xs" icon="close" @click="intercept = null" />
+          <q-btn flat dense round size="xs" icon="close" aria-label="Abfangkurs schließen" @click="intercept = null" />
         </div>
         <div class="ic-body">
           <div class="text-muted small">{{ interceptInfo.target.source }}</div>
@@ -466,8 +466,8 @@ const arrivalModes = [
 </template>
 
 <style scoped>
-.map-station { display: flex; height: 100%; }
-.map-wrap { position: relative; flex: 1; overflow: hidden; background: var(--bg-deep); }
+.map-station { display: flex; height: 100%; min-height: 0; overflow: hidden; }
+.map-wrap { position: relative; flex: 1; min-width: 0; min-height: 0; overflow: hidden; background: var(--bg-deep); }
 canvas { display: block; cursor: crosshair; touch-action: none; }
 .toolbar { position: absolute; top: 12px; left: 12px; display: flex; flex-direction: column; gap: 4px; }
 .toolbar button {
@@ -500,11 +500,13 @@ canvas { display: block; cursor: crosshair; touch-action: none; }
 .ic-body tr.selected { background: rgba(200, 157, 84, 0.18); box-shadow: inset 2px 0 0 var(--brass-bright); }
 .small { font-size: 12px; }
 .side {
-  width: 302px; flex-shrink: 0; overflow-y: auto; padding: 8px; display: flex; flex-direction: column; gap: 8px;
+  width: 302px; flex-shrink: 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
+  padding: 6px; display: flex; flex-direction: column; gap: 6px;
   background: linear-gradient(180deg var(--in-oklab), var(--bg), var(--bg-deep));
   border-left: 2px solid var(--line-strong);
 }
-.pad { padding: 10px 12px; }
+.side > .panel { flex-shrink: 0; }
+.pad { padding: 8px 10px; }
 .wp-row { display: grid; grid-template-columns: 18px 1fr auto; gap: 6px; padding: 2px 0; }
 .arrival-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
 .arrival-btns { display: flex; gap: 3px; }

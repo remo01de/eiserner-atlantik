@@ -242,9 +242,9 @@ function fire() {
             <i :class="{ on: lamp(t).empty }" class="red" />
           </span>
           <span class="depth" @click.stop>
-            <button type="button" class="touch-btn" aria-label="Tiefe verringern" @click="store.setTubeDepth(t.id, t.depth - 1); HAPTIC.tap()">−</button>
+            <button type="button" class="touch-btn" :aria-label="`Rohr ${tubeName(t.id)} Torpedotiefe verringern`" @click="store.setTubeDepth(t.id, t.depth - 1); HAPTIC.tap()">−</button>
             <span class="mono d-val">{{ t.depth }}m</span>
-            <button type="button" class="touch-btn" aria-label="Tiefe erhöhen" @click="store.setTubeDepth(t.id, t.depth + 1); HAPTIC.tap()">+</button>
+            <button type="button" class="touch-btn" :aria-label="`Rohr ${tubeName(t.id)} Torpedotiefe erhöhen`" @click="store.setTubeDepth(t.id, t.depth + 1); HAPTIC.tap()">+</button>
           </span>
           <button v-if="t.status === 'loaded'" type="button" class="flood touch-btn" @click.stop="store.floodTube(t.id); HAPTIC.detent()">Fluten</button>
           <span v-else class="flood-spacer" />
@@ -264,6 +264,7 @@ function fire() {
             class="touch-btn"
             :disabled="tube?.location === 'stern' && n > 1"
             :aria-pressed="(tdc.salvoCount ?? 1) === n"
+            :aria-label="`Fächer mit ${n} ${n === 1 ? 'Torpedo' : 'Torpedos'}`"
             @click="store.setSalvo(n, null); HAPTIC.tap()"
           >{{ n }}×</button>
         </div>
@@ -276,6 +277,7 @@ function fire() {
               type="button"
               class="touch-btn"
               :aria-pressed="(tdc.salvoSpreadDeg ?? 2) === sp"
+              :aria-label="`Streuwinkel ${sp} Grad`"
               @click="store.setSalvo(null, sp); HAPTIC.tap()"
             >{{ sp }}°</button>
           </div>
@@ -317,12 +319,13 @@ function fire() {
   display: flex;
   flex-direction: column;
   height: 100%;
+  min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
   background: linear-gradient(180deg var(--in-oklab), var(--panel-2) 0%, var(--panel) 40%, var(--bg-deep) 100%);
   border-left: 2px solid var(--line-strong);
 }
-.section { padding: 10px 12px; border-bottom: 1px solid var(--line); }
+.section { flex-shrink: 0; padding: 10px 12px; border-bottom: 1px solid var(--line); }
 .sol-lamp { font-size: 11px; padding: 3px 8px; border-radius: 3px; border: 1px solid var(--line-strong); color: var(--muted); background: var(--bg-deep); }
 .sol-lamp.ok { color: var(--green); border-color: color-mix(in oklab, var(--green), black 45%); }
 .sol-lamp.warn { color: var(--amber); border-color: var(--brass-dim); }

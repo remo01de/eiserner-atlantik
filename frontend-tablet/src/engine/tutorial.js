@@ -3,6 +3,7 @@ import { bearingDeg, movePosition, normalize360 } from '../utils/geo.js'
 import { nearestSeaPoint } from '../data/coastline.js'
 import { gridLabel } from '../utils/marineGrid.js'
 import { cipherGroups, ftNumber } from './Radio.js'
+import { activeOptic } from './optics.js'
 import { updateTdc } from './TorpedoSystem.js'
 
 export const TUTORIAL_STEPS = [
@@ -21,7 +22,7 @@ export const TUTORIAL_STEPS = [
     station: 'map',
     stationLabel: 'Seekarte (F1)',
     instruction: 'Wechseln Sie zur Seekarte und setzen Sie einen Wegpunkt in Richtung des gemeldeten Handelsschiffs.',
-    hint: 'Desktop: Rechtsklick oder Werkzeug „Wegpunkt“ · Tablet: Modus „Wegpunkt“ und tippen.',
+    hint: 'Desktop: Linksklick auf die Karte (Rechtsklick öffnet Lineal / Abfangkurs) · Tablet: Modus „Wegpunkt“ und tippen.',
     check: (s) => s.uboat.waypoints.length > 0,
   },
   {
@@ -50,9 +51,15 @@ export const TUTORIAL_STEPS = [
     instruction: 'Gehen Sie auf Sehrohrtiefe (12 m, Taste P) oder tauchen Sie auf und bringen Sie das Ziel ins Fadenkreuz.',
     hint: 'Nutzen Sie ggf. den Zeitraffer (10x / 60x), bis der Frachter in Sichtweite läuft.',
     check: (s) =>
-      s.contacts.some((c) => !c.lost && c.source === 'visual') ||
-      s.uboat.tdc.sources?.bearing === 'optic' ||
-      s.uboat.tdc.sources?.bearing === 'auto',
+      activeOptic(s) !== null &&
+      (s.contacts.some(
+        (c) =>
+          !c.lost &&
+          c.source === 'visual' &&
+          (c.visualMs == null || s.campaign.worldTimeMs - c.visualMs <= 20 * 1000),
+      ) ||
+        s.uboat.tdc.sources?.bearing === 'optic' ||
+        s.uboat.tdc.sources?.bearing === 'auto'),
   },
   {
     id: 'tdc_data',

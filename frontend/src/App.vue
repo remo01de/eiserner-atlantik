@@ -143,11 +143,38 @@ onBeforeUnmount(() => {
   delete document.documentElement.dataset.lighting
 })
 
+const modalOpen = computed(
+  () => menuOpen.value || leaderboardOpen.value || manualOpen.value || commandOpen.value || !!patrolSummary.value || gameOver.value,
+)
+const pauseForModal = computed(() => started.value && (menuOpen.value || manualOpen.value || leaderboardOpen.value))
+let scaleBeforeModal = null
+watch(pauseForModal, (paused) => {
+  if (paused) {
+    if (scaleBeforeModal === null) scaleBeforeModal = store.campaign.timeScale
+    if (store.campaign.timeScale > 0) store.campaign.timeScale = 0
+  } else if (scaleBeforeModal !== null) {
+    const prev = scaleBeforeModal
+    scaleBeforeModal = null
+    if (store.campaign.timeScale === 0 && !gameOver.value && !patrolSummary.value) {
+      store.campaign.timeScale = prev
+    }
+  }
+})
+
 // --- Tastatur ---------------------------------------------------------------
 let blindFireUntil = 0
 function onKey(ev) {
-  if (!started.value) return
-  if (ev.target instanceof HTMLInputElement || ev.target instanceof HTMLTextAreaElement || ev.target instanceof HTMLSelectElement) return
+  if (!started.value || modalOpen.value) return
+  const el = ev.target
+  if (
+    el instanceof HTMLInputElement ||
+    el instanceof HTMLTextAreaElement ||
+    el instanceof HTMLSelectElement ||
+    el?.isContentEditable ||
+    el?.getAttribute?.('role') === 'slider'
+  ) {
+    return
+  }
   const fIndex = /^F([1-6])$/.exec(ev.key)
   if (fIndex) {
     ev.preventDefault()
@@ -166,7 +193,6 @@ function onKey(ev) {
       commandOpen.value = !commandOpen.value
       break
     case ' ':
-      if (ev.target instanceof HTMLButtonElement) return
       ev.preventDefault()
       if (store.ui.station === 'bridge' && store.optics.gunMode) {
         store.fireDeckGun()
@@ -210,26 +236,40 @@ async function save() {
   $q.notify({ message: remote ? 'Spielstand auf dem Server und lokal gesichert.' : 'Spielstand lokal gesichert (Server nicht erreichbar).', color: 'blue-grey-9', icon: remote ? 'cloud_done' : 'save' })
 }
 async function loadRemote() {
+  const prevScale = scaleBeforeModal
+  scaleBeforeModal = null
   menuOpen.value = false
   try {
     await store.loadRemoteGame(store.campaign.captainName)
   } catch (err) {
+    if (prevScale != null && store.campaign.timeScale === 0 && !gameOver.value && !patrolSummary.value) {
+      store.campaign.timeScale = prevScale
+    }
     $q.notify({ message: `Laden vom Server fehlgeschlagen: ${err.message}`, color: 'red-9', icon: 'cloud_off' })
   }
 }
 function load() {
+  scaleBeforeModal = null
   store.loadGame()
   menuOpen.value = false
 }
 function restart() {
+  scaleBeforeModal = null
   menuOpen.value = false
   store.newGame()
   store.campaign.timeScale = 1
 }
 function startGuidedTutorial() {
+  scaleBeforeModal = null
   menuOpen.value = false
   store.startTutorial()
 }
+
+const previewCaptain = computed(() => captainInput.value.trim() || store.campaign.captainName)
+const previewBoatSpec = computed(() => BOAT_TYPES[selectedBoatType.value] ?? BOAT_TYPES.VIIC)
+const previewBoatName = computed(() =>
+  selectedBoatType.value === store.campaign.boatType ? store.campaign.boatName : previewBoatSpec.value.defaultNames[0],
+)
 
 const gameOver = computed(() => !!store.campaign.gameOver)
 const patrolDays = computed(() => Math.floor((store.campaign.worldTimeMs - store.campaign.startTimeMs) / 86400000))
@@ -259,9 +299,9 @@ watchEffect(() => {
       <div class="start-card">
         <div class="dossier-head">
           <span class="stamp">Geheime Kommandosache</span>
-          <span class="label">Typ VII C · Nordatlantik · 1941</span>
+          <span class="label">{{ previewBoatSpec.label }} · Nordatlantik · 1941</span>
         </div>
-        <svg class="uboat-emblem" viewBox="0 0 320 46" role="img" aria-label="Silhouette Typ VII C U-Boot">
+        <svg class="uboat-emblem" viewBox="0 0 320 46" role="img" :aria-label="`Silhouette ${previewBoatSpec.label} U-Boot`">
           <path d="M18 33 L46 27 L116 26 L124 14 L152 14 L156 19 L166 19 L168 15 L176 15 L178 26 L262 27 L300 32 L292 36 L24 36 Z" fill="currentColor" />
           <rect x="139" y="5" width="2.2" height="10" fill="currentColor" />
           <rect x="145" y="7" width="1.8" height="8" fill="currentColor" />
@@ -269,8 +309,8 @@ watchEffect(() => {
         </svg>
         <h1>Eiserner Atlantik</h1>
         <p class="lead">
-          {{ store.campaign.captainName }}, Kommandant <strong class="text-brass">{{ store.campaign.boatName }}</strong>.
-          Auslaufen aus {{ store.campaign.homePort.name }}, Operationsgebiet westlich der Britischen Inseln.
+          {{ previewCaptain }}, Kommandant <strong class="text-brass">{{ previewBoatName }}</strong> ({{ previewBoatSpec.label }}).
+          Ausgelaufen aus {{ store.campaign.homePort.name }} – Anmarsch ins Operationsgebiet westlich der Britischen Inseln ({{ store.gridLabel }}).
           Fangen Sie alliierte Geleitzüge ab, haushalten Sie mit Diesel und Batterie, und bringen Sie Boot und Besatzung sicher heim.
         </p>
         <div class="keys">
@@ -431,7 +471,7 @@ watchEffect(() => {
   30%, 50%, 70% { transform: translate(calc(var(--shake) * -1), var(--shake)); }
   40%, 60% { transform: translate(var(--shake), calc(var(--shake) * -0.8)); }
 }
-.station { flex: 1; min-height: 0; position: relative; isolation: isolate; }
+.station { flex: 1; min-height: 0; position: relative; isolation: isolate; overflow: hidden; }
 .zentrale-frame {
   position: absolute;
   inset: 0;

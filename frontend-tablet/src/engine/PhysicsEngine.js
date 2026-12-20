@@ -54,15 +54,17 @@ export function updateUboat(store, dt) {
   const dieselFac = subsystemFactor(store, 'diesel')
   const emotorFac = subsystemFactor(store, 'emotor')
   const maschEff = deptEfficiency(u.crew?.maschine)
-  const crewSpeedScale = 0.88 + Math.min(0.2, Math.max(0, (maschEff - 0.6) * 0.28))
+  // Ausgeruhte Normalbesatzung fährt exakt Nennfahrt (1,0); nur Ermüdung/Verwundungen mindern die Leistung
+  const crewSpeedScale = Math.min(1, 0.8 + Math.max(0, maschEff) * 0.22)
 
   let target = u.targetSpeedKnots
   const usingDiesel = !submerged && u.dieselPercent > 0 && dieselFac > 0
+  const nominalMaxSub = orderKnots('ak', true, boat.id)
+  const maxSub = nominalMaxSub * emotorFac * crewSpeedScale
   if (!usingDiesel) {
     // E-Maschine: unter Wasser, Diesel leer oder Diesel ausgefallen
-    if (target > 0) target *= boat.submergedSpeedScale * crewSpeedScale
-    const maxSub = orderKnots('ak', true) * boat.submergedSpeedScale * emotorFac * crewSpeedScale
-    if (!submerged) target = Math.max(-2 * emotorFac, Math.min(target, orderKnots('halb', true) * emotorFac))
+    if (target > 0) target *= crewSpeedScale
+    if (!submerged) target = Math.max(-2 * emotorFac, Math.min(target, orderKnots('halb', true, boat.id) * emotorFac))
     else target = Math.max(-2 * emotorFac, Math.min(target, maxSub))
     if (u.batteryPercent <= 0 || emotorFac <= 0) {
       target = 0
@@ -78,14 +80,18 @@ export function updateUboat(store, dt) {
   } else {
     store._batteryWarned = false
     if (u.batteryPercent > 25) store._batteryLowSpoken = false
-    if (target > 0) target *= boat.surfaceSpeedScale * crewSpeedScale
-    const maxSurf = orderKnots('ak', false) * boat.surfaceSpeedScale * dieselFac * crewSpeedScale
+    if (target > 0) target *= crewSpeedScale
+    const maxSurf = orderKnots('ak', false, boat.id) * dieselFac * crewSpeedScale
     target = Math.max(-5 * dieselFac, Math.min(target, maxSurf))
   }
 
   // --- Fahrt ---------------------------------------------------------------
-  const accel = (submerged ? 0.02 : 0.03) * dt
-  const decel = (submerged ? 0.04 : 0.05) * dt
+  // Beim Abtauchen aus hoher Überwasserfahrt bremst der starke Wasserwiderstand an Turm und Tiefenrudern
+  // das Boot innerhalb von ~35–45 s auf die getauchte Höchstfahrt ab.
+  const excess = submerged ? Math.max(0, Math.abs(u.speedKnots) - nominalMaxSub) : 0
+  const dragDecel = excess > 0 ? (0.14 + 0.032 * excess) * dt : 0
+  const accel = (submerged ? 0.025 : 0.035) * dt
+  const decel = (submerged ? 0.055 : 0.06) * dt + dragDecel
   const dv = target - u.speedKnots
   const step = Math.abs(target) < Math.abs(u.speedKnots) ? decel : accel
   u.speedKnots += Math.max(-step, Math.min(step, dv))
@@ -140,7 +146,7 @@ export function updateUboat(store, dt) {
   } else {
     // Beim Auslaufen nach dem Abtauchen zieht die E-Maschine höchstens die Soll-Leistung,
     // nicht die noch abklingende Überwasser-Restfahrt.
-    const maxElectric = orderKnots('ak', true)
+    const maxElectric = orderKnots('ak', true, boat.id)
     const motorSpeed = Math.min(maxElectric, Math.abs(u.speedKnots) > Math.abs(target) ? Math.abs(target) : Math.abs(u.speedKnots))
     u.batteryPercent = Math.max(0, u.batteryPercent - batteryPerHour(motorSpeed) * hours)
   }

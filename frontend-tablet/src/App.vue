@@ -173,34 +173,63 @@ async function save() {
   })
 }
 async function loadRemote() {
+  const prevScale = scaleBeforeModal
+  scaleBeforeModal = null
   menuOpen.value = false
   helmOpen.value = false
   try {
     await store.loadRemoteGame(store.campaign.captainName)
   } catch (err) {
+    if (prevScale != null && store.campaign.timeScale === 0 && !gameOver.value && !patrolSummary.value) {
+      store.campaign.timeScale = prevScale
+    }
     $q.notify({ message: `Laden vom Server fehlgeschlagen: ${err.message}`, color: 'red-9', icon: 'cloud_off' })
   }
 }
 function load() {
+  scaleBeforeModal = null
   store.loadGame()
   menuOpen.value = false
   helmOpen.value = false
 }
 function restart() {
+  scaleBeforeModal = null
   menuOpen.value = false
   helmOpen.value = false
   store.newGame()
   store.campaign.timeScale = 1
 }
 function startGuidedTutorial() {
+  scaleBeforeModal = null
   menuOpen.value = false
   helmOpen.value = false
   store.startTutorial()
 }
 
+const previewCaptain = computed(() => captainInput.value.trim() || store.campaign.captainName)
+const previewBoatSpec = computed(() => BOAT_TYPES[selectedBoatType.value] ?? BOAT_TYPES.VIIC)
+const previewBoatName = computed(() =>
+  selectedBoatType.value === store.campaign.boatType ? store.campaign.boatName : previewBoatSpec.value.defaultNames[0],
+)
+
 const gameOver = computed(() => !!store.campaign.gameOver)
 const patrolDays = computed(() => Math.floor((store.campaign.worldTimeMs - store.campaign.startTimeMs) / 86400000))
 const redLightActive = computed(() => store.ui.redLight || store.ui.alarm === 'alarm')
+
+const pauseForModal = computed(() => started.value && (menuOpen.value || manualOpen.value || leaderboardOpen.value))
+let scaleBeforeModal = null
+watch(pauseForModal, (paused) => {
+  if (paused) {
+    if (scaleBeforeModal === null) scaleBeforeModal = store.campaign.timeScale
+    if (store.campaign.timeScale > 0) store.campaign.timeScale = 0
+  } else if (scaleBeforeModal !== null) {
+    const prev = scaleBeforeModal
+    scaleBeforeModal = null
+    if (store.campaign.timeScale === 0 && !gameOver.value && !patrolSummary.value) {
+      store.campaign.timeScale = prev
+    }
+  }
+})
 
 watchEffect(() => {
   document.documentElement.dataset.lighting = redLightActive.value ? 'red' : 'normal'
@@ -235,9 +264,9 @@ watch([gameOver, patrolSummary, menuOpen, leaderboardOpen, manualOpen, commandOp
       <div class="start-card">
         <div class="dossier-head">
           <span class="stamp">Tablet-Edition · Version 2</span>
-          <span class="label">Typ VII C · Nordatlantik · 1941</span>
+          <span class="label">{{ previewBoatSpec.label }} · Nordatlantik · 1941</span>
         </div>
-        <svg class="uboat-emblem" viewBox="0 0 320 46" role="img" aria-label="Silhouette Typ VII C U-Boot">
+        <svg class="uboat-emblem" viewBox="0 0 320 46" role="img" :aria-label="`Silhouette ${previewBoatSpec.label} U-Boot`">
           <path d="M18 33 L46 27 L116 26 L124 14 L152 14 L156 19 L166 19 L168 15 L176 15 L178 26 L262 27 L300 32 L292 36 L24 36 Z" fill="currentColor" />
           <rect x="139" y="5" width="2.2" height="10" fill="currentColor" />
           <rect x="145" y="7" width="1.8" height="8" fill="currentColor" />
@@ -245,7 +274,8 @@ watch([gameOver, patrolSummary, menuOpen, leaderboardOpen, manualOpen, commandOp
         </svg>
         <h1>Eiserner Atlantik</h1>
         <p class="lead">
-          {{ store.campaign.captainName }}, Kommandant <strong class="text-brass">{{ store.campaign.boatName }}</strong>.
+          {{ previewCaptain }}, Kommandant <strong class="text-brass">{{ previewBoatName }}</strong> ({{ previewBoatSpec.label }}).
+          Ausgelaufen aus {{ store.campaign.homePort.name }} – Anmarsch ins Operationsgebiet ({{ store.gridLabel }}).
           Vollständige Fingersteuerung ohne Maus und Tastatur – optimiert für Tablets im Quer- und Hochformat.
         </p>
 
@@ -411,7 +441,7 @@ watch([gameOver, patrolSummary, menuOpen, leaderboardOpen, manualOpen, commandOp
   30%, 50%, 70% { transform: translate(calc(var(--shake) * -1), var(--shake)); }
   40%, 60% { transform: translate(var(--shake), calc(var(--shake) * -0.8)); }
 }
-.station { flex: 1; min-height: 0; position: relative; isolation: isolate; }
+.station { flex: 1; min-height: 0; position: relative; isolation: isolate; overflow: hidden; }
 .zentrale-frame {
   position: absolute;
   inset: 0;

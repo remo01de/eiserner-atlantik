@@ -30,6 +30,7 @@ watch(
     store.uboat.waypoints.length,
     store.uboat.targetDepthMeters,
     Math.round(store.uboat.depthMeters),
+    store.uboat.periscopeRaised,
     store.hydrophoneBearings.length,
     store.contacts.length,
     store.uboat.tdc.hasData,
@@ -103,18 +104,22 @@ function goToStepStation() {
 
       <div class="body" aria-live="polite">
         <template v-if="finished">
-          <div class="step-title text-green">Ausbildung abgeschlossen!</div>
-          <p class="step-text">
-            Alle Gefechtsstationen sind durchlaufen. Sie können die Feindfahrt frei fortsetzen oder eine reguläre Feindfahrt starten.
-          </p>
+          <div class="step-copy">
+            <div class="step-title text-green">Ausbildung abgeschlossen!</div>
+            <p class="step-text">
+              Alle Gefechtsstationen sind durchlaufen. Sie können die Feindfahrt frei fortsetzen oder eine reguläre Feindfahrt starten.
+            </p>
+          </div>
           <div class="actions">
             <button type="button" class="btn primary touch-btn" @click="store.dismissTutorial(); HAPTIC.tap()">Leitfaden schließen</button>
           </div>
         </template>
         <template v-else-if="currentStep">
-          <div class="step-title">{{ currentStep.title }}</div>
-          <p class="step-text">{{ currentStep.instruction }}</p>
-          <p class="step-hint">{{ currentStep.hint }}</p>
+          <div class="step-copy">
+            <div class="step-title">{{ currentStep.title }}</div>
+            <p class="step-text">{{ currentStep.instruction }}</p>
+            <p class="step-hint">{{ currentStep.hint }}</p>
+          </div>
           <div class="actions">
             <button
               v-if="targetStation && store.ui.station !== targetStation"
@@ -134,33 +139,40 @@ function goToStepStation() {
 
 <style scoped>
 .tutorial-guide {
-  position: fixed;
-  left: max(12px, var(--safe-left));
-  bottom: calc(80px + var(--safe-bottom));
-  z-index: 65;
-  max-width: min(370px, calc(100% - 24px));
+  position: static;
+  width: 100%;
+  flex-shrink: 0;
+  z-index: 45;
+  padding: 5px max(10px, var(--safe-right)) 5px max(10px, var(--safe-left));
+  background: var(--bg-deep);
+  border-bottom: 1px solid var(--brass-dim);
   pointer-events: auto;
+}
+.tutorial-guide.minimized {
+  padding: 4px max(10px, var(--safe-right)) 4px max(10px, var(--safe-left));
+}
+.card {
+  box-shadow: none;
+}
+.body {
+  padding: 6px 10px 7px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.step-copy {
+  min-width: 0;
+  flex: 1;
 }
 @media (max-width: 900px) {
   .tutorial-guide {
-    position: static;
-    left: auto;
-    bottom: auto;
-    max-width: none;
-    width: 100%;
-    flex-shrink: 0;
     padding: 5px max(8px, var(--safe-right)) 5px max(8px, var(--safe-left));
-    background: var(--bg-deep);
-    border-bottom: 1px solid var(--brass-dim);
-  }
-  .tutorial-guide.minimized {
-    padding: 4px 8px;
-  }
-  .card {
-    box-shadow: none;
   }
   .body {
-    padding: 7px 10px 8px;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
   }
   .step-hint {
     display: none;

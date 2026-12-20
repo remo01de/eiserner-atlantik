@@ -60,7 +60,7 @@ const interceptInfo = computed(() => {
   void store.campaign.worldTimeMs
   const own = { lat: store.uboat.lat, lon: store.uboat.lon }
   const submerged = store.isSubmerged
-  const speeds = ordersFor(submerged).filter((o) => o.knots > 0)
+  const speeds = ordersFor(submerged, store.campaign.boatType).filter((o) => o.knots > 0)
   const options = speeds.map((o) => ({ order: o, sol: interceptSolution(own, target, o.knots) }))
   const selected =
     options.find((o) => o.order.key === interceptOrderKey.value && o.sol) ??

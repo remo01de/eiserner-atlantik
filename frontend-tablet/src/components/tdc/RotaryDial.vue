@@ -171,7 +171,7 @@ const ticks = computed(() => {
       @keydown.escape.prevent="cancelEdit"
       @blur="commitEdit"
     />
-    <button v-else type="button" class="val-display mono touch-btn" :title="`${label} direkt eingeben`" @click="beginEdit">
+    <button v-else type="button" class="val-display mono touch-btn" :aria-label="`${label} direkt eingeben`" :title="`${label} direkt eingeben`" @click="beginEdit">
       {{ format(modelValue) }}<small v-if="unit"> {{ unit }}</small>
     </button>
     <div class="step-row">

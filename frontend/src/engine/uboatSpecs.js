@@ -149,16 +149,23 @@ export const SUBMERGED_ORDERS = [
 const TO_SUBMERGED = { ak: 'ak', gross: 'ak', halb: 'halb', langsam: 'schleich', stop: 'stop', zurueck: 'zurueck', schleich: 'schleich' }
 const TO_SURFACE = { ak: 'ak', gross: 'gross', halb: 'halb', schleich: 'langsam', langsam: 'langsam', stop: 'stop', zurueck: 'zurueck' }
 
-export function ordersFor(submerged) {
-  return submerged ? SUBMERGED_ORDERS : SURFACE_ORDERS
+export function ordersFor(submerged, boatType = 'VIIC') {
+  const base = submerged ? SUBMERGED_ORDERS : SURFACE_ORDERS
+  const spec = getBoatSpec(boatType)
+  const scale = submerged ? spec.submergedSpeedScale : spec.surfaceSpeedScale
+  if (scale === 1) return base
+  return base.map((o) => ({
+    ...o,
+    knots: o.knots > 0 ? Math.round(o.knots * scale * 10) / 10 : o.knots,
+  }))
 }
 
 export function translateOrder(key, submerged) {
   return (submerged ? TO_SUBMERGED : TO_SURFACE)[key] ?? 'stop'
 }
 
-export function orderKnots(key, submerged) {
-  return ordersFor(submerged).find((o) => o.key === key)?.knots ?? 0
+export function orderKnots(key, submerged, boatType = 'VIIC') {
+  return ordersFor(submerged, boatType).find((o) => o.key === key)?.knots ?? 0
 }
 
 /** Tiefen-Konstanten (m). */

@@ -379,8 +379,9 @@ const levelPct = computed(() => Math.min(100, Math.sqrt(reading.value.level) * 1
 </template>
 
 <style scoped>
-.hydro { display: grid; grid-template-columns: minmax(360px, 420px) 1fr; gap: 8px; padding: 8px; height: 100%; }
+.hydro { display: grid; grid-template-columns: minmax(360px, 420px) 1fr; gap: 8px; padding: 8px; height: 100%; min-height: 0; overflow: hidden; }
 .panel { display: flex; flex-direction: column; min-height: 0; }
+.dial-panel { overflow-y: auto; overscroll-behavior: contain; }
 .dial { width: 100%; max-height: 52vh; padding: 10px; cursor: grab; touch-action: none; }
 .t { font-family: var(--font-mono); font-size: 9px; fill: #6b7f92; }
 .bow { font-family: var(--font-label); font-size: 10px; fill: #64748b; letter-spacing: 0.1em; text-transform: uppercase; }

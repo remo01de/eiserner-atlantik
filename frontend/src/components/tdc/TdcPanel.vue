@@ -206,7 +206,7 @@ const canFire = computed(() => tube.value?.status === 'ready' && store.uboat.dep
     </div>
     <div class="section hint-row">
       <span class="hint">Peilung kommt von Sehrohr/UZO (Enter). Kurs, Fahrt und Entfernung einstellen oder schätzen.</span>
-      <q-btn flat dense size="sm" color="blue-grey-4" icon="backspace" @click="tdcClear(store)"><q-tooltip>Daten löschen</q-tooltip></q-btn>
+      <q-btn flat dense size="sm" color="blue-grey-4" icon="backspace" aria-label="Vorhaltrechner-Daten löschen" @click="tdcClear(store)"><q-tooltip>Daten löschen</q-tooltip></q-btn>
     </div>
 
     <div class="section tubes">
@@ -231,11 +231,11 @@ const canFire = computed(() => tube.value?.status === 'ready' && store.uboat.dep
             <i :class="{ on: lamp(t).empty }" class="red" title="Leer" />
           </span>
           <span class="depth" @click.stop>
-            <button @click="store.setTubeDepth(t.id, t.depth - 1)">−</button>
+            <button type="button" :aria-label="`Rohr ${tubeName(t.id)} Torpedotiefe verringern`" @click="store.setTubeDepth(t.id, t.depth - 1)">−</button>
             <span class="mono">{{ t.depth }} m</span>
-            <button @click="store.setTubeDepth(t.id, t.depth + 1)">+</button>
+            <button type="button" :aria-label="`Rohr ${tubeName(t.id)} Torpedotiefe erhöhen`" @click="store.setTubeDepth(t.id, t.depth + 1)">+</button>
           </span>
-          <button v-if="t.status === 'loaded'" class="flood" @click.stop="store.floodTube(t.id)">Fluten</button>
+          <button v-if="t.status === 'loaded'" type="button" class="flood" @click.stop="store.floodTube(t.id)">Fluten</button>
           <span v-else class="flood-spacer" />
         </div>
       </div>
@@ -252,6 +252,7 @@ const canFire = computed(() => tube.value?.status === 'ready' && store.uboat.dep
             type="button"
             :disabled="tube?.location === 'stern' && n > 1"
             :aria-pressed="(tdc.salvoCount ?? 1) === n"
+            :aria-label="`Fächer mit ${n} ${n === 1 ? 'Torpedo' : 'Torpedos'}`"
             @click="store.setSalvo(n, null)"
           >{{ n }}×</button>
         </div>
@@ -263,6 +264,7 @@ const canFire = computed(() => tube.value?.status === 'ready' && store.uboat.dep
               :key="sp"
               type="button"
               :aria-pressed="(tdc.salvoSpreadDeg ?? 2) === sp"
+              :aria-label="`Streuwinkel ${sp} Grad`"
               @click="store.setSalvo(null, sp)"
             >{{ sp }}°</button>
           </div>
@@ -302,11 +304,11 @@ const canFire = computed(() => tube.value?.status === 'ready' && store.uboat.dep
 
 <style scoped>
 .tdc {
-  display: flex; flex-direction: column; height: 100%; overflow-y: auto;
+  display: flex; flex-direction: column; height: 100%; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
   background: linear-gradient(180deg var(--in-oklab), var(--panel-2) 0%, var(--panel) 40%, var(--bg-deep) 100%);
   border-left: 2px solid var(--line-strong);
 }
-.section { padding: 10px 12px; border-bottom: 1px solid var(--line); }
+.section { flex-shrink: 0; padding: 10px 12px; border-bottom: 1px solid var(--line); }
 .sol-lamp { font-size: 10px; padding: 1px 6px; border-radius: 2px; border: 1px solid var(--line-strong); color: var(--muted); background: var(--bg-deep); }
 .sol-lamp.ok { color: var(--green); border-color: color-mix(in oklab, var(--green), black 45%); }
 .sol-lamp.warn { color: var(--amber); border-color: var(--brass-dim); }
