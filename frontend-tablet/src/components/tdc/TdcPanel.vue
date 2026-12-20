@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useGameStore } from '../../stores/gameStore.js'
 import RotaryDial from './RotaryDial.vue'
-import { tdcClear, tdcSetValue, tubeName } from '../../engine/TorpedoSystem.js'
+import { isOpticMeasurementActive, tdcClear, tdcSetValue, tubeName } from '../../engine/TorpedoSystem.js'
 import { TORPEDO_SPECS } from '../../utils/ballistics.js'
 import { normalize180 } from '../../utils/geo.js'
 import { formatCourse } from '../../utils/format.js'
@@ -29,6 +29,25 @@ const SOURCE_LABELS = {
 }
 const sourceText = (k) => SOURCE_LABELS[k] ?? '–'
 const sourceCls = (k) => (k === 'default' || k === 'none' ? 'src-warn' : k === 'hydrophone' ? 'src-hydro' : 'src-ok')
+
+const opticLive = computed(() => isOpticMeasurementActive(store))
+const targetSourceInfo = computed(() => {
+  if (tdc.value.sources?.bearing === 'hydrophone') return { text: 'Horchkontakt', cls: 'src-hydro' }
+  if (!tdc.value.targetName) return { text: 'Offen', cls: 'src-warn' }
+  return opticLive.value ? { text: 'Optisch', cls: 'src-ok' } : { text: 'Letzte Sichtung', cls: 'src-warn' }
+})
+const bearingSourceInfo = computed(() => {
+  const src = tdc.value.sources?.bearing
+  if (src === 'optic' && !opticLive.value) return { text: 'Fortgeschrieben (Optik)', cls: 'src-warn' }
+  return { text: sourceText(src), cls: sourceCls(src) }
+})
+const rangeSourceInfo = computed(() => {
+  const src = tdc.value.sources?.range
+  if ((src === 'auto' || src === 'stadimeter') && tdc.value.sources?.bearing === 'optic' && !opticLive.value) {
+    return { text: 'Fortgeschrieben', cls: 'src-warn' }
+  }
+  return { text: sourceText(src), cls: sourceCls(src) }
+})
 
 const readySameSide = computed(() => {
   if (!tube.value) return 0
@@ -160,17 +179,17 @@ function fire() {
           <tr>
             <td class="label">Ziel</td>
             <td class="mono">{{ tdc.targetName ?? 'Unbekannt' }}</td>
-            <td :class="tdc.targetName ? 'src-ok' : 'src-warn'">{{ tdc.sources?.bearing === 'hydrophone' ? 'Horchkontakt' : tdc.targetName ? 'Optisch' : 'Offen' }}</td>
+            <td :class="targetSourceInfo.cls">{{ targetSourceInfo.text }}</td>
           </tr>
           <tr>
             <td class="label">Peilung</td>
             <td class="mono">{{ formatCourse(tdc.targetBearing) }}</td>
-            <td :class="sourceCls(tdc.sources?.bearing)">{{ sourceText(tdc.sources?.bearing) }}</td>
+            <td :class="bearingSourceInfo.cls">{{ bearingSourceInfo.text }}</td>
           </tr>
           <tr>
             <td class="label">Entfernung</td>
             <td class="mono">{{ Math.round(tdc.targetRangeMeters).toLocaleString('de-DE') }} m</td>
-            <td :class="sourceCls(tdc.sources?.range)">{{ sourceText(tdc.sources?.range) }}</td>
+            <td :class="rangeSourceInfo.cls">{{ rangeSourceInfo.text }}</td>
           </tr>
           <tr>
             <td class="label">Fahrt / Kurs</td>

@@ -5,6 +5,7 @@ import { shipDimensions } from '../data/ships.js'
 import { isLand } from '../data/coastline.js'
 import { DEPTH, getRealism } from './uboatSpecs.js'
 import { allShips } from './shipPositions.js'
+import { activeOptic } from './optics.js'
 import { applyTorpedoHit } from './DamageSystem.js'
 import { deptEfficiency, subsystemFactor } from './CrewSystem.js'
 import { emit } from './events.js'
@@ -44,10 +45,39 @@ function findTrackedShip(store, shipId) {
   return null
 }
 
+/** Steht aktuell eine einsatzbereite optische Sicht (Brücke/UZO oder ausgefahrenes, intaktes Sehrohr) zur Verfügung? */
+function hasUsableOptic(store) {
+  const optic = activeOptic(store)
+  if (!optic) return false
+  if (optic === 'periscope' && subsystemFactor(store, 'periscope') <= 0) return false
+  return true
+}
+
 function hasVisualContact(store, entityId, shipId) {
+  if (!hasUsableOptic(store)) return false
+  const now = store.campaign.worldTimeMs
   return (store.contacts ?? []).some(
-    (c) => !c.lost && c.source === 'visual' && (c.entityId === entityId || c.entityId === shipId),
+    (c) =>
+      !c.lost &&
+      c.source === 'visual' &&
+      (c.entityId === entityId || c.entityId === shipId) &&
+      (c.visualMs == null || now - c.visualMs <= 20 * 1000),
   )
+}
+
+/** Liefert true, solange eine optische TVhRe-Peilung aktuell aktiv durch Brücke/Sehrohr gedeckt ist. */
+export function isOpticMeasurementActive(store) {
+  const tdc = store.uboat?.tdc
+  if (!tdc?.hasData || tdc.sources?.bearing !== 'optic') return false
+  if (!hasUsableOptic(store)) return false
+  if (tdc.targetShipId) {
+    const tracked = findTrackedShip(store, tdc.targetShipId)
+    if (!tracked) return false
+    return hasVisualContact(store, tracked.entity.id, tracked.ship.id)
+  }
+  if (tdc.inputTimeMs == null) return false
+  const ageMs = store.campaign.worldTimeMs - tdc.inputTimeMs
+  return ageMs >= 0 && ageMs <= 60 * 1000
 }
 
 // ---------------------------------------------------------------------------
@@ -386,6 +416,7 @@ export function updateTdc(store) {
   tdc.solution = {
     valid: sol.valid,
     quality,
+    opticLive: isOpticMeasurementActive(store),
     reason: sol.reason,
     aob: sol.aob,
     gyroAngle: sol.gyroAngle ?? 0,

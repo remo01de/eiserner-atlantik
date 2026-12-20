@@ -10,7 +10,7 @@ import {
   updateCrewAndRepairs,
 } from '../src/engine/CrewSystem.js'
 import { updateWolfpack } from '../src/engine/WolfpackSystem.js'
-import { fireTorpedo, tdcAutoFill, tdcSetValue, tdcTakeOptics, tubeName, updateTdc } from '../src/engine/TorpedoSystem.js'
+import { fireTorpedo, isOpticMeasurementActive, tdcAutoFill, tdcSetValue, tdcTakeOptics, tubeName, updateTdc } from '../src/engine/TorpedoSystem.js'
 import { updateShips } from '../src/engine/DamageSystem.js'
 import { updateDirector } from '../src/engine/AiDirector.js'
 import { formatEta } from '../src/utils/format.js'
@@ -257,5 +257,44 @@ describe('P3 Langzeitmotivation: Besatzung, Schäden, Kampagne, Wolfspack & Real
     expect(store.uboat.tdc.targetShipId).toBeNull()
     expect(store.uboat.tdc.sources.range).toBe('default')
     expect(store.uboat.tdc.solution.quality).toBe('estimated')
+  })
+
+  it('beendet die optische Messkennzeichnung beim Abtauchen auf 80 m oder Verlust des Sichtkontakts', () => {
+    const store = useGameStore()
+    store.newGame()
+    const ship = { id: 's-vestfold', name: 'Vestfold', type: 'Tanker', brt: 7100, mastHeight: 28, state: 'ok', lat: 51.21, lon: -14.52, course: 6, speed: 9 }
+    const entity = { id: 'i-vestfold', kind: 'independent', name: 'Vestfold', lat: 51.21, lon: -14.52, course: 6, speed: 9, ships: [ship], escorts: [] }
+    store.entities.push(entity)
+    store.contacts.push({ entityId: entity.id, source: 'visual', lost: false, lat: ship.lat, lon: ship.lon, visualMs: store.campaign.worldTimeMs })
+    tdcAutoFill(store, { entity, ship, pose: { lat: ship.lat, lon: ship.lon, course: 6, speed: 9 } })
+
+    expect(isOpticMeasurementActive(store)).toBe(true)
+    expect(store.uboat.tdc.solution.opticLive).toBe(true)
+
+    // Abtauchen auf 80 m (Sehrohr unter Wasser) -> Peilung gilt sofort als fortgeschrieben und aktualisiert nicht heimlich
+    store.uboat.depthMeters = 80
+    ship.course = 351
+    entity.course = 351
+    updateTdc(store)
+    expect(isOpticMeasurementActive(store)).toBe(false)
+    expect(store.uboat.tdc.solution.opticLive).toBe(false)
+    expect(store.uboat.tdc.targetCourse).toBe(6)
+
+    // Auftauchen auf Sehrohrtiefe (12 m) mit eingefahrenem Sehrohr -> weiter nicht optisch aktiv
+    store.uboat.depthMeters = 12
+    store.uboat.periscopeRaised = false
+    updateTdc(store)
+    expect(isOpticMeasurementActive(store)).toBe(false)
+
+    // Sehrohr ausfahren bei aktivem Sichtkontakt -> sofort wieder optisch gemessen und nachgeführt
+    store.uboat.periscopeRaised = true
+    updateTdc(store)
+    expect(isOpticMeasurementActive(store)).toBe(true)
+    expect(store.uboat.tdc.targetCourse).toBe(351)
+
+    // Veralteter Sichtkontakt (> 20 s ohne Sichtung) beendet optische Messung ebenfalls
+    store.campaign.worldTimeMs += 30 * 1000
+    updateTdc(store)
+    expect(isOpticMeasurementActive(store)).toBe(false)
   })
 })
