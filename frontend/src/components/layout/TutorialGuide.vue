@@ -135,12 +135,37 @@ function goToStepStation() {
 
 <style scoped>
 .tutorial-guide {
-  position: absolute;
+  position: fixed;
   left: 12px;
-  bottom: 12px;
+  bottom: 72px;
   z-index: 65;
   max-width: min(350px, calc(100% - 24px));
   pointer-events: auto;
+}
+@media (max-width: 900px) {
+  .tutorial-guide {
+    position: static;
+    left: auto;
+    bottom: auto;
+    max-width: none;
+    width: 100%;
+    flex-shrink: 0;
+    padding: 5px 8px;
+    background: var(--bg-deep);
+    border-bottom: 1px solid var(--brass-dim);
+  }
+  .tutorial-guide.minimized {
+    padding: 4px 8px;
+  }
+  .card {
+    box-shadow: none;
+  }
+  .body {
+    padding: 6px 10px 7px;
+  }
+  .step-hint {
+    display: none;
+  }
 }
 .pill {
   display: inline-flex;

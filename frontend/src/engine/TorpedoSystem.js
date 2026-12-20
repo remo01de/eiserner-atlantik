@@ -29,17 +29,25 @@ function ensureTdcMeta(tdc) {
   tdc.sources ??= freshTdcSources()
   if (tdc.targetName === undefined) tdc.targetName = null
   if (tdc.targetShipId === undefined) tdc.targetShipId = null
+  if (tdc.stale === undefined) tdc.stale = false
+  if (tdc.staleReason === undefined) tdc.staleReason = null
+  if (tdc.trackedCourseRef === undefined) tdc.trackedCourseRef = null
+  if (tdc.trackedSpeedRef === undefined) tdc.trackedSpeedRef = null
   if (!Number.isFinite(tdc.salvoCount) || tdc.salvoCount < 1) tdc.salvoCount = 1
   if (!Number.isFinite(tdc.salvoSpreadDeg) || tdc.salvoSpreadDeg <= 0) tdc.salvoSpreadDeg = 2
 }
 
-function shipStillActive(store, shipId) {
-  for (const e of store.entities) {
-    if (e.kind !== 'convoy' && e.kind !== 'independent') continue
-    if (e.ships?.some((s) => s.id === shipId && !s.sunk)) return true
-    if (e.escorts?.some((s) => s.id === shipId && !s.sunk)) return true
+function findTrackedShip(store, shipId) {
+  for (const cand of allShips(store)) {
+    if (cand.ship.id === shipId && !cand.ship.sunk) return cand
   }
-  return false
+  return null
+}
+
+function hasVisualContact(store, entityId, shipId) {
+  return (store.contacts ?? []).some(
+    (c) => !c.lost && c.source === 'visual' && (c.entityId === entityId || c.entityId === shipId),
+  )
 }
 
 // ---------------------------------------------------------------------------
@@ -115,21 +123,48 @@ export function tdcTakeOptics(store, trueBearing, rangeMeters, meta = {}) {
   const tdc = store.uboat.tdc
   ensureTdcMeta(tdc)
   const bearingSource = meta.source ?? 'optic'
+  const prevShipId = tdc.targetShipId
+  const nextShipId =
+    meta.targetShipId !== undefined
+      ? meta.targetShipId
+      : bearingSource === 'hydrophone' || bearingSource === 'optic'
+        ? null
+        : tdc.targetShipId
+  const targetChanged = !tdc.hasData || nextShipId !== prevShipId
+  const switchedShip = prevShipId != null && nextShipId !== prevShipId
+
   tdc.sources.bearing = bearingSource
+  tdc.stale = false
+  tdc.staleReason = null
   if (rangeMeters != null) {
     tdc.sources.range = meta.rangeSource ?? 'stadimeter'
-  } else if (tdc.sources.range === 'none') {
+  } else if (
+    tdc.sources.range === 'none' ||
+    !tdc.hasData ||
+    switchedShip ||
+    (targetChanged && tdc.sources.range !== 'manual')
+  ) {
     tdc.sources.range = 'default'
   }
-  if (meta.targetShipId !== undefined) {
-    tdc.targetShipId = meta.targetShipId
-  } else if (bearingSource === 'hydrophone') {
-    tdc.targetShipId = null
+  if (targetChanged) {
+    if (switchedShip || tdc.sources.course !== 'manual') tdc.sources.course = 'default'
+    if (switchedShip || tdc.sources.speed !== 'manual') tdc.sources.speed = 'default'
   }
+  tdc.targetShipId = nextShipId
   if (meta.targetName !== undefined) {
     tdc.targetName = meta.targetName
   } else if (bearingSource === 'hydrophone') {
     tdc.targetName = 'Horchziel'
+  } else if (!tdc.targetShipId) {
+    tdc.targetName = null
+  }
+  if (!tdc.targetShipId) {
+    tdc.trackedCourseRef = null
+    tdc.trackedSpeedRef = null
+  } else if (targetChanged || tdc.trackedCourseRef == null || tdc.trackedSpeedRef == null) {
+    const tracked = findTrackedShip(store, tdc.targetShipId)
+    tdc.trackedCourseRef = tracked ? tracked.pose.course : null
+    tdc.trackedSpeedRef = tracked ? tracked.pose.speed : null
   }
   setAnchor(store, trueBearing, rangeMeters ?? tdc.targetRangeMeters)
   updateTdc(store)
@@ -145,6 +180,7 @@ export function tdcSetValue(store, field, value) {
     tdc.anchorLon = est.lon
     tdc.inputTimeMs = store.campaign.worldTimeMs
   }
+  const tracked = tdc.targetShipId ? findTrackedShip(store, tdc.targetShipId) : null
   if (field === 'targetRangeMeters') {
     tdc.targetRangeMeters = value
     tdc.sources.range = 'manual'
@@ -154,10 +190,14 @@ export function tdcSetValue(store, field, value) {
   } else if (field === 'targetCourse') {
     tdc.targetCourse = normalize360(value)
     tdc.sources.course = 'manual'
+    if (tracked) tdc.trackedCourseRef = tracked.pose.course
   } else if (field === 'targetSpeedKnots') {
     tdc.targetSpeedKnots = Math.max(0, value)
     tdc.sources.speed = 'manual'
+    if (tracked) tdc.trackedSpeedRef = tracked.pose.speed
   }
+  tdc.stale = false
+  tdc.staleReason = null
   updateTdc(store)
 }
 
@@ -174,10 +214,14 @@ export function tdcAutoFill(store, target) {
   tdc.sources = { bearing: 'optic', range: 'auto', course: 'auto', speed: 'auto' }
   tdc.targetCourse = normalize360(target.pose.course)
   tdc.targetSpeedKnots = Math.round(target.pose.speed * 10) / 10
+  tdc.trackedCourseRef = target.pose.course
+  tdc.trackedSpeedRef = target.pose.speed
   tdc.anchorLat = target.pose.lat
   tdc.anchorLon = target.pose.lon
   tdc.inputTimeMs = store.campaign.worldTimeMs
   tdc.hasData = true
+  tdc.stale = false
+  tdc.staleReason = null
   updateTdc(store)
   return true
 }
@@ -187,7 +231,14 @@ export function tdcClear(store) {
   tdc.hasData = false
   tdc.targetShipId = null
   tdc.targetName = null
+  tdc.targetCourse = 90
+  tdc.targetSpeedKnots = 8
+  tdc.targetRangeMeters = 1800
   tdc.sources = freshTdcSources()
+  tdc.stale = false
+  tdc.staleReason = null
+  tdc.trackedCourseRef = null
+  tdc.trackedSpeedRef = null
   tdc.solution = null
   tdc.calculatedGyroAngle = 0
 }
@@ -256,7 +307,8 @@ export function updateTdc(store) {
   const u = store.uboat
   const tdc = u.tdc
   ensureTdcMeta(tdc)
-  if (tdc.hasData && tdc.targetShipId && !shipStillActive(store, tdc.targetShipId)) {
+  const tracked = tdc.hasData && tdc.targetShipId ? findTrackedShip(store, tdc.targetShipId) : null
+  if (tdc.hasData && tdc.targetShipId && !tracked) {
     tdcClear(store)
     return
   }
@@ -266,6 +318,44 @@ export function updateTdc(store) {
     tdc.calculatedGyroAngle = 0
     return
   }
+
+  // Bei Kurs-/Fahrtänderung des verfolgten Ziels (z. B. Treffer, Zickzack, Verlangsamung) nachführen oder als veraltet markieren
+  let stale = Boolean(tdc.stale)
+  let staleReason = tdc.staleReason ?? null
+  const src = tdc.sources
+  if (tracked && hasVisualContact(store, tracked.entity.id, tracked.ship.id)) {
+    const refCourse = tdc.trackedCourseRef ?? tracked.pose.course
+    const refSpeed = tdc.trackedSpeedRef ?? tracked.pose.speed
+    const courseDrifted = src.course !== 'default' && Math.abs(angleDiff(refCourse, tracked.pose.course)) > 8
+    const speedDrifted = src.speed !== 'default' && Math.abs(refSpeed - tracked.pose.speed) > 0.8
+    const autoTracked = src.course === 'auto' && src.speed === 'auto'
+    if (courseDrifted || speedDrifted) {
+      if (autoTracked) {
+        tdc.anchorLat = tracked.pose.lat
+        tdc.anchorLon = tracked.pose.lon
+        tdc.targetCourse = normalize360(tracked.pose.course)
+        tdc.targetSpeedKnots = Math.round(tracked.pose.speed * 10) / 10
+        tdc.trackedCourseRef = tracked.pose.course
+        tdc.trackedSpeedRef = tracked.pose.speed
+        tdc.inputTimeMs = store.campaign.worldTimeMs
+        stale = false
+        staleReason = null
+      } else {
+        stale = true
+        staleReason =
+          tracked.ship.state === 'damaged' || tracked.ship.state === 'sinking'
+            ? 'Ziel wurde getroffen und ändert Kurs/Fahrt – Zieldaten im TVhRe aktualisieren!'
+            : 'Ziel hat Kurs oder Fahrt geändert – Zieldaten im TVhRe aktualisieren!'
+      }
+    }
+  }
+  if (!stale && store.campaign.worldTimeMs - tdc.inputTimeMs > 15 * 60 * 1000) {
+    stale = true
+    staleReason = 'Zieldaten über 15 min alt – Peilung, Kurs und Fahrt neu prüfen.'
+  }
+  tdc.stale = stale
+  tdc.staleReason = staleReason
+
   const est = tdcTargetEstimate(store)
   const rangeM = distanceNm(u.lat, u.lon, est.lat, est.lon) * METERS_PER_NM
   const brg = bearingDeg(u.lat, u.lon, est.lat, est.lon)
@@ -285,9 +375,14 @@ export function updateTdc(store) {
     sol.valid = false
     sol.reason = `Schusswinkel ${Math.round(sol.gyroAngle)}° – Boot andrehen`
   }
-  const src = tdc.sources
   const hasDefaults = src.range === 'default' || src.course === 'default' || src.speed === 'default'
-  const quality = !sol.valid ? 'invalid' : hasDefaults || src.bearing === 'hydrophone' ? 'estimated' : 'confirmed'
+  const quality = !sol.valid
+    ? 'invalid'
+    : stale
+      ? 'stale'
+      : hasDefaults || src.bearing === 'hydrophone' || !tdc.targetShipId
+        ? 'estimated'
+        : 'confirmed'
   tdc.solution = {
     valid: sol.valid,
     quality,

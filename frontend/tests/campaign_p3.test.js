@@ -10,7 +10,7 @@ import {
   updateCrewAndRepairs,
 } from '../src/engine/CrewSystem.js'
 import { updateWolfpack } from '../src/engine/WolfpackSystem.js'
-import { fireTorpedo, tdcAutoFill, tubeName, updateTdc } from '../src/engine/TorpedoSystem.js'
+import { fireTorpedo, tdcAutoFill, tdcSetValue, tdcTakeOptics, tubeName, updateTdc } from '../src/engine/TorpedoSystem.js'
 import { updateShips } from '../src/engine/DamageSystem.js'
 import { updateDirector } from '../src/engine/AiDirector.js'
 import { formatEta } from '../src/utils/format.js'
@@ -181,5 +181,81 @@ describe('P3 Langzeitmotivation: Besatzung, Schäden, Kampagne, Wolfspack & Real
     const res = fireTorpedo(store)
     expect(res.ok).toBe(true)
     expect(store.campaign.patrolStats.torpedoesFired).toBe(2)
+  })
+
+  it('aktualisiert automatisch verfolgte TVhRe-Zieldaten bei Treffer und markiert manuelle Daten als veraltet', () => {
+    const store = useGameStore()
+    store.newGame()
+    const ship = {
+      id: 's-aldebaran',
+      name: 'SS Aldebaran',
+      type: 'Stückgutfrachter',
+      brt: 5240,
+      mastHeight: 28,
+      state: 'damaged',
+      lat: 51.21,
+      lon: -14.52,
+      course: 20,
+      speed: 8.5,
+    }
+    const entity = {
+      id: 'i-aldebaran',
+      kind: 'independent',
+      name: 'SS Aldebaran',
+      lat: 51.21,
+      lon: -14.52,
+      course: 20,
+      speed: 8.5,
+      ships: [ship],
+      escorts: [],
+    }
+    store.entities.push(entity)
+    store.contacts.push({ entityId: entity.id, source: 'visual', lost: false, lat: ship.lat, lon: ship.lon })
+    tdcAutoFill(store, { entity, ship, pose: { lat: ship.lat, lon: ship.lon, course: 20, speed: 8.5 } })
+
+    // Nach Treffer: Frachter dreht auf 310° ab und verlangsamt auf 3 kn
+    ship.course = 310
+    ship.speed = 3.0
+    entity.course = 310
+    entity.speed = 3.0
+    updateTdc(store)
+    expect(store.uboat.tdc.targetCourse).toBe(310)
+    expect(store.uboat.tdc.targetSpeedKnots).toBe(3)
+    expect(store.uboat.tdc.stale).toBe(false)
+
+    // Bei manueller Einstellung ohne Automatik wird Kurs-/Fahrtänderung als veraltet markiert
+    tdcSetValue(store, 'targetCourse', 325) // bewusste manuelle Schätzung weicht vom wahren Kurs ab
+    tdcSetValue(store, 'targetSpeedKnots', 4.5)
+    expect(store.uboat.tdc.stale).toBe(false) // frische manuelle Schätzung ist NICHT veraltet (kein Orakel)
+    ship.course = 180
+    ship.speed = 0
+    entity.course = 180
+    entity.speed = 0
+    updateTdc(store)
+    expect(store.uboat.tdc.stale).toBe(true)
+    expect(store.uboat.tdc.solution.quality).toBe('stale')
+
+    // Zielwechsel per optischer Peilung auf anderes Schiff oder ins Leere setzt auto-Quellen auf Vorgabe zurück
+    tdcAutoFill(store, { entity, ship, pose: { lat: ship.lat, lon: ship.lon, course: 180, speed: 0 } })
+    const shipB = { id: 's-b', name: 'SS Beta', type: 'Tanker', brt: 6000, mastHeight: 28, state: 'ok', lat: 51.22, lon: -14.51, course: 250, speed: 12 }
+    const entityB = { id: 'i-b', kind: 'independent', name: 'SS Beta', lat: 51.22, lon: -14.51, course: 250, speed: 12, ships: [shipB], escorts: [] }
+    store.entities.push(entityB)
+    store.contacts.push({ entityId: entityB.id, source: 'visual', lost: false, lat: shipB.lat, lon: shipB.lon })
+    tdcTakeOptics(store, 240, undefined, { source: 'optic', targetShipId: shipB.id, targetName: 'SS Beta (Tanker)' })
+    expect(store.uboat.tdc.sources.range).toBe('default')
+    expect(store.uboat.tdc.sources.course).toBe('default')
+    expect(store.uboat.tdc.sources.speed).toBe('default')
+    expect(store.uboat.tdc.stale).toBe(false)
+    expect(store.uboat.tdc.solution.quality).toBe('estimated')
+
+    // Freie Peilung ins Leere nach Versenkung nutzt saubere Standardwerte und meldet Schätzlösung
+    store.entities = []
+    updateTdc(store) // Schiff weg -> TVhRe zurückgesetzt
+    expect(store.uboat.tdc.hasData).toBe(false)
+    expect(store.uboat.tdc.targetSpeedKnots).toBe(8)
+    tdcTakeOptics(store, 285, undefined, { source: 'optic', targetShipId: null, targetName: null })
+    expect(store.uboat.tdc.targetShipId).toBeNull()
+    expect(store.uboat.tdc.sources.range).toBe('default')
+    expect(store.uboat.tdc.solution.quality).toBe('estimated')
   })
 })

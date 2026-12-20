@@ -245,11 +245,11 @@ watchEffect(() => {
 <template>
   <div class="app" :class="{ shaking }">
     <TopStatusBar @menu="menuOpen = true" @end-patrol="endPatrol" @command="commandOpen = true" />
+    <TutorialGuide v-if="started" />
     <main class="station">
       <KeepAlive :include="['MapStation', 'HydrophoneStation']">
         <component :is="current" />
       </KeepAlive>
-      <TutorialGuide v-if="started" />
       <div class="zentrale-frame" :class="{ redlight: redLightActive }" aria-hidden="true" />
     </main>
     <BottomCommandBar />

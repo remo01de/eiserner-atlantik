@@ -101,6 +101,10 @@ export const useGameStore = defineStore('game', {
         targetRangeMeters: 1800,
         calculatedGyroAngle: 0,
         sources: freshTdcSources(),
+        stale: false,
+        staleReason: null,
+        trackedCourseRef: null,
+        trackedSpeedRef: null,
         salvoCount: 1,
         salvoSpreadDeg: 2,
         // Koppelrechnung: Zielort zum Eingabezeitpunkt, von dort mit Kurs/Fahrt fortgeschrieben
@@ -431,6 +435,10 @@ export const useGameStore = defineStore('game', {
       this.uboat.tdc.sources ??= freshTdcSources()
       if (this.uboat.tdc.targetShipId === undefined) this.uboat.tdc.targetShipId = null
       if (this.uboat.tdc.targetName === undefined) this.uboat.tdc.targetName = null
+      if (this.uboat.tdc.stale === undefined) this.uboat.tdc.stale = false
+      if (this.uboat.tdc.staleReason === undefined) this.uboat.tdc.staleReason = null
+      if (this.uboat.tdc.trackedCourseRef === undefined) this.uboat.tdc.trackedCourseRef = null
+      if (this.uboat.tdc.trackedSpeedRef === undefined) this.uboat.tdc.trackedSpeedRef = null
       this.uboat.tdc.salvoCount ??= 1
       this.uboat.tdc.salvoSpreadDeg ??= 2
       this.optics.hydrophoneYaw ??= 0

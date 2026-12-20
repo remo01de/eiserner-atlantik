@@ -114,7 +114,7 @@ function toggleRedLight() {
       <div class="label">Sicht</div>
       <div class="value">
         <q-icon :name="phaseIcon[store.environment.dayPhase] ?? 'schedule'" size="16px" class="phase-ico" aria-hidden="true" />
-        <span>{{ phaseLabel[store.environment.dayPhase] ?? '–' }}</span>
+        <span class="phase-text">{{ phaseLabel[store.environment.dayPhase] ?? '–' }}</span>
         <span class="text-muted mono vis-range">{{ store.environment.ownVisualRangeNm.toFixed(1) }} sm</span>
       </div>
     </div>
@@ -383,11 +383,12 @@ function toggleRedLight() {
 
 /* Container-Queries für schmalere Tablets & Hochformat */
 @container statusbar (max-width: 1180px) {
-  .date-part, .vis-range, .pill-lbl { display: none; }
+  .date-part, .phase-text, .pill-lbl { display: none; }
+  .vis-range { color: var(--text); }
   .cell { padding: 4px 7px; }
 }
 @container statusbar (max-width: 1040px) {
-  .weather-cell, .fs-btn { display: none; }
+  .fs-btn { display: none; }
   .cell { padding: 4px 5px; }
 }
 @container statusbar (max-width: 820px) {

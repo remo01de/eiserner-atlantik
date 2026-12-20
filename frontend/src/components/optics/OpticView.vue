@@ -271,14 +271,23 @@ function toggleZoom() {
 function sendToTdc() {
   if (!available.value || optic.value === 'gun') return
   const useStadi = optic.value === 'periscope' && store.optics.stadimeter
+  const shipId = target.value?.ship?.id ?? null
   // Ohne Stadimeter bleibt die am Rechner eingestellte Entfernung erhalten
   tdcTakeOptics(store, trueBearing.value, useStadi ? stadiRange.value : undefined, {
     source: 'optic',
     rangeSource: 'stadimeter',
-    targetShipId: target.value?.ship?.id ?? null,
+    targetShipId: shipId,
     targetName: target.value?.ship?.name && ident.value?.type ? `${target.value.ship.name} (${ident.value.type})` : (ident.value?.type ?? null),
   })
-  store.addLog(`TVhRe: Peilung ${formatCourse(trueBearing.value)}${useStadi ? `, Entfernung ${Math.round(stadiRange.value)} m` : ''} übernommen.`)
+  const tdc = store.uboat.tdc
+  const reused = []
+  if (!useStadi) reused.push(`Entf. ${Math.round(tdc.targetRangeMeters)} m`)
+  reused.push(`Kurs ${formatCourse(tdc.targetCourse)}`, `Fahrt ${tdc.targetSpeedKnots.toFixed(1)} kn`)
+  if (!shipId) {
+    store.addLog(`TVhRe: Freie Peilung ${formatCourse(trueBearing.value)} (kein Ziel im Fadenkreuz) – nutzt Vorgaben (${reused.join(', ')}).`, 'warn')
+  } else {
+    store.addLog(`TVhRe: Peilung ${formatCourse(trueBearing.value)}${useStadi ? `, Entfernung ${Math.round(stadiRange.value)} m` : ''} übernommen (${reused.join(', ')} aus Rechner).`)
+  }
 }
 
 const autoFillAllowed = computed(() => getRealism(store.campaign.realism).tdcAutoFill)

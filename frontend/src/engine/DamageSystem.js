@@ -154,7 +154,14 @@ function clearTdcIfSunkTarget(store, ship) {
   tdc.hasData = false
   tdc.targetShipId = null
   tdc.targetName = null
+  tdc.targetCourse = 90
+  tdc.targetSpeedKnots = 8
+  tdc.targetRangeMeters = 1800
   tdc.sources = { bearing: 'none', range: 'default', course: 'default', speed: 'default' }
+  tdc.stale = false
+  tdc.staleReason = null
+  tdc.trackedCourseRef = null
+  tdc.trackedSpeedRef = null
   tdc.solution = null
   tdc.calculatedGyroAngle = 0
   store.addLog(`TVhRe: Ziel ${ship.name} gesunken – Zielverfolgung beendet.`)

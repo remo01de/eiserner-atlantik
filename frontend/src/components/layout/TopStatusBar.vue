@@ -92,7 +92,8 @@ function toggleRedLight() {
       <div class="value">
         <q-icon :name="phaseIcon[store.environment.dayPhase] ?? 'schedule'" size="14px" class="phase-ico" aria-hidden="true" />
         <span class="phase-text">{{ phaseLabel[store.environment.dayPhase] ?? '–' }}</span>
-        <span class="text-muted mono vis-range">· {{ store.environment.ownVisualRangeNm.toFixed(1) }} sm</span>
+        <span class="vis-sep text-muted">·</span>
+        <span class="text-muted mono vis-range">{{ store.environment.ownVisualRangeNm.toFixed(1) }} sm</span>
       </div>
     </div>
 
@@ -353,16 +354,16 @@ function toggleRedLight() {
   .alarm-chip { font-size: 10.5px; padding: 2px 6px; }
 }
 @container statusbar (max-width: 1160px) {
-  .vis-range,
+  .phase-text,
+  .vis-sep,
   .grid-cell,
   .sw-text { display: none; }
   .weather-cell { width: auto; }
-  .phase-text { min-width: 0; }
+  .vis-range { color: var(--text); font-size: 11.5px; }
   .lamp-switch { min-inline-size: 28px; justify-content: center; padding: 0 6px; }
   .cell { padding: 0 6px; }
 }
 @container statusbar (max-width: 1040px) {
-  .weather-cell,
   .boat-sub { display: none; }
   .plaque-inner { padding: 4px 8px; }
   .actions { gap: 2px; padding: 0 6px; }

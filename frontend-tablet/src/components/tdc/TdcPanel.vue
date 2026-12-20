@@ -42,8 +42,23 @@ const effectiveSalvo = computed(() => {
 const solStatus = computed(() => {
   if (!tdc.value.hasData || !sol.value) return { text: 'keine Daten', cls: '' }
   if (!sol.value.valid) return { text: sol.value.reason?.includes('Reichweite') ? 'Außer Reichweite' : 'keine Lösung', cls: 'bad' }
+  if (sol.value.quality === 'stale') return { text: 'Veraltet', cls: 'warn' }
   if (sol.value.quality === 'estimated') return { text: 'Schätzlösung', cls: 'warn' }
   return { text: 'Lösung klar', cls: 'ok' }
+})
+
+const estimatedNotice = computed(() => {
+  const s = tdc.value.sources
+  if (!s) return ''
+  const parts = []
+  if (!tdc.value.targetShipId) parts.push('kein Schiff erfasst')
+  if (s.bearing === 'hydrophone') parts.push('Horchpeilung')
+  if (s.range === 'default') parts.push(`Entfernung (${Math.round(tdc.value.targetRangeMeters).toLocaleString('de-DE')} m)`)
+  if (s.course === 'default') parts.push(`Kurs (${formatCourse(tdc.value.targetCourse)})`)
+  if (s.speed === 'default') parts.push(`Fahrt (${tdc.value.targetSpeedKnots.toFixed(1)} kn)`)
+  return parts.length
+    ? `Schätzlösung – Vorgaben/unbestätigt: ${parts.join(', ')}.`
+    : 'Achtung: Mindestens ein Zielwert beruht auf Vorgabe/Horchpeilung – Daten prüfen.'
 })
 
 const confirmBlind = ref(false)
@@ -131,8 +146,11 @@ function fire() {
         </span>
       </div>
       <div v-if="sol && !sol.valid" class="reason text-red">{{ sol.reason }}</div>
+      <div v-else-if="sol?.quality === 'stale'" class="reason text-amber">
+        {{ tdc.staleReason ?? 'Zieldaten veraltet – Peilung, Kurs und Fahrt neu prüfen.' }}
+      </div>
       <div v-else-if="sol?.quality === 'estimated'" class="reason text-amber">
-        Achtung: Mindestens ein Zielwert beruht auf Vorgabe/Horchpeilung – Daten prüfen.
+        {{ estimatedNotice }}
       </div>
     </div>
 
