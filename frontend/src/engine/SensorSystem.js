@@ -3,6 +3,7 @@ import { sunElevationDeg } from '../utils/astro.js'
 import { bearingDeg, distanceNm, normalize360 } from '../utils/geo.js'
 import { dayPhase, OBSERVER_FACTOR, PROFILE_FACTOR, visibilityState, visualRangeNm } from '../utils/ballistics.js'
 import { DEPTH, HYDROPHONE } from './uboatSpecs.js'
+import { deptEfficiency, subsystemFactor } from './CrewSystem.js'
 
 const HOUR = 3600 * 1000
 const CONTACT_LOST_AFTER = 0.5 * HOUR // ohne erneute Ortung gilt Kontakt als verloren
@@ -105,9 +106,14 @@ export function updateSensors(store) {
   env.dayPhase = phase
 
   const vis = visibilityState(u.depthMeters, u.periscopeRaised)
-  env.ownVisualRangeNm = visualRangeNm(sun, store.weather.fogDensity, OBSERVER_FACTOR[vis])
+  const lookoutMod = 0.86 + Math.min(0.28, Math.max(0, (deptEfficiency(u.crew?.bruecke) - 0.5) * 0.36))
+  const periscopeMod = vis === 'periscope' ? subsystemFactor(store, 'periscope') : 1
+  const hydroMod = subsystemFactor(store, 'hydrophone')
+  const hydroCrewMod = 0.85 + Math.min(0.3, Math.max(0, (deptEfficiency(u.crew?.zentrale) - 0.5) * 0.38))
+  env.ownVisualRangeNm = visualRangeNm(sun, store.weather.fogDensity, OBSERVER_FACTOR[vis]) * lookoutMod * periscopeMod
   env.exposureRangeNm = visualRangeNm(sun, store.weather.fogDensity, PROFILE_FACTOR[vis])
-  env.hydrophoneActive = u.depthMeters > DEPTH.surfaceMax && Math.abs(u.speedKnots) <= HYDROPHONE.maxOwnSpeed
+  env.hydrophoneActive = u.depthMeters > DEPTH.surfaceMax && Math.abs(u.speedKnots) <= HYDROPHONE.maxOwnSpeed && hydroMod > 0
+  const effectiveHydroRangeNm = HYDROPHONE.rangeNm * hydroMod * hydroCrewMod
 
   const targets = buildSensorTargets(store)
   const validIds = new Set(targets.map((t) => t.entityId))
@@ -117,7 +123,7 @@ export function updateSensors(store) {
     const dist = distanceNm(u.lat, u.lon, t.lat, t.lon)
     const bearing = bearingDeg(u.lat, u.lon, t.lat, t.lon)
     const seen = dist <= env.ownVisualRangeNm * (TARGET_SIZE[t.kind] ?? 1)
-    const heard = env.hydrophoneActive && t.noisy && dist <= HYDROPHONE.rangeNm
+    const heard = env.hydrophoneActive && t.noisy && dist <= effectiveHydroRangeNm
 
     if (!seen && !heard) continue
 

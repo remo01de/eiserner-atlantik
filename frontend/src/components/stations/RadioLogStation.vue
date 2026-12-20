@@ -1,11 +1,18 @@
 <script setup>
 import { onBeforeUnmount, reactive } from 'vue'
+import { useQuasar } from 'quasar'
 import { useGameStore } from '../../stores/gameStore.js'
 import { sendStatusReport } from '../../engine/AiDirector.js'
 import { formatBrt, formatShortDateTime } from '../../utils/format.js'
 import GramophonePanel from '../radio/GramophonePanel.vue'
 
+const $q = useQuasar()
 const store = useGameStore()
+
+function callRudel() {
+  const res = store.callWolfpack()
+  $q.notify({ message: res.message, color: res.ok ? 'cyan-9' : 'orange-10', icon: res.ok ? 'groups' : 'warning' })
+}
 const decoding = reactive({}) // id -> angezeigter Text während der Entschlüsselung
 const timers = new Set()
 const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'
@@ -50,10 +57,16 @@ const levelIcon = { info: 'notes', warn: 'warning', alarm: 'campaign', contact: 
       <section class="panel col-radio">
         <div class="panel-title">
           <span>Funkraum · Eingang</span>
-          <q-btn
-            dense unelevated size="sm" color="blue-grey-9" icon="send" label="Standortmeldung senden"
-            @click="sendStatusReport(store)"
-          />
+          <div class="row q-gutter-xs">
+            <q-btn
+              dense unelevated size="sm" color="cyan-9" icon="groups" label="Rudel rufen"
+              @click="callRudel"
+            />
+            <q-btn
+              dense unelevated size="sm" color="blue-grey-9" icon="send" label="Standortmeldung senden"
+              @click="sendStatusReport(store)"
+            />
+          </div>
         </div>
         <div class="list">
           <div v-if="!store.radioLog.length" class="empty text-muted">Noch kein Funkverkehr.</div>

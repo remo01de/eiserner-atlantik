@@ -2,12 +2,17 @@
 import { computed, inject, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useGameStore } from '../../stores/gameStore.js'
 import { formatDate, formatTime, formatBrt } from '../../utils/format.js'
+import { getBoatSpec } from '../../engine/uboatSpecs.js'
+import { damagedSubsystemCount } from '../../engine/CrewSystem.js'
 import { HAPTIC } from '../../utils/haptics.js'
 import TimeCompression from '../hud/TimeCompression.vue'
 
 const store = useGameStore()
 const audio = inject('audio')
-const emit = defineEmits(['menu', 'endPatrol'])
+const emit = defineEmits(['menu', 'endPatrol', 'command'])
+
+const boatLabel = computed(() => getBoatSpec(store.campaign.boatType).label)
+const damagedSubs = computed(() => damagedSubsystemCount(store))
 
 const phaseLabel = { day: 'Tag', dusk: 'Dämm.', night: 'Nacht' }
 const phaseIcon = { day: 'wb_sunny', dusk: 'wb_twilight', night: 'dark_mode' }
@@ -93,7 +98,7 @@ function toggleRedLight() {
     <div class="cell plaque">
       <div class="plaque-inner">
         <span class="boat-id">{{ store.campaign.boatName }}</span>
-        <span class="boat-sub">{{ store.campaign.patrolNumber }}. Fahrt · {{ store.gridLabel }}</span>
+        <span class="boat-sub">{{ boatLabel }} · {{ store.gridLabel }}</span>
       </div>
     </div>
 
@@ -146,6 +151,17 @@ function toggleRedLight() {
     </div>
 
     <div class="cell actions" role="group" aria-label="Zentrale-Schalter">
+      <button
+        type="button"
+        class="icon-pill touch-btn"
+        :class="{ warn: damagedSubs > 0 }"
+        aria-label="Zentrale öffnen (Besatzung, Schäden, Kampagne)"
+        @click="emit('command'); HAPTIC.tap()"
+      >
+        <q-icon name="engineering" size="18px" aria-hidden="true" />
+        <span class="pill-lbl">{{ damagedSubs > 0 ? `(${damagedSubs})` : 'Crew' }}</span>
+      </button>
+
       <button
         type="button"
         class="icon-pill touch-btn"
@@ -347,6 +363,11 @@ function toggleRedLight() {
 .icon-pill.red .red-bulb {
   background: #ff5c4d;
   box-shadow: 0 0 8px #ff5c4d;
+}
+.icon-pill.warn {
+  color: var(--amber);
+  border-color: var(--amber-dim);
+  background: rgba(180, 90, 20, 0.22);
 }
 .backend-dot {
   position: absolute;

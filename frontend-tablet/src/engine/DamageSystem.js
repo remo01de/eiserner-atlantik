@@ -4,6 +4,7 @@ import { isLand, nearestSeaPoint } from '../data/coastline.js'
 import { gridLabel } from '../utils/marineGrid.js'
 import { sinkThreshold, isEscortType } from '../data/ships.js'
 import { emit } from './events.js'
+import { rewardSinking } from './CrewSystem.js'
 
 const MIN = 60 * 1000
 const rand = (a, b) => a + Math.random() * (b - a)
@@ -47,6 +48,7 @@ function syncEntityWithShips(entity) {
  */
 export function applyTorpedoHit(store, entity, ship, pose, torpedo) {
   detach(ship, pose)
+  if (torpedo) ship.alliedHitBy = null
   const warhead = rand(0.55, 1.1)
   ship.damage = (ship.damage ?? 0) + warhead
   const threshold = sinkThreshold(ship)
@@ -112,6 +114,7 @@ function alertEntity(store, entity) {
  */
 export function applyShellHit(store, entity, ship, pose) {
   detach(ship, pose)
+  ship.alliedHitBy = null
   ship.damage = (ship.damage ?? 0) + rand(0.05, 0.1)
   ship.shellHits = (ship.shellHits ?? 0) + 1
   if (!ship.fire && Math.random() < 0.12) {
@@ -139,6 +142,15 @@ export function applyShellHit(store, entity, ship, pose) {
 
 function creditSinking(store, entity, ship) {
   const escort = isEscortType(ship.type)
+  if (ship.alliedHitBy) {
+    store.contacts = store.contacts.filter((c) => c.entityId !== ship.id)
+    store.addLog(
+      `Rudel-Versenkung (${ship.alliedHitBy}): ${ship.name}, ${ship.type}, ${(ship.brt ?? 0).toLocaleString('de-DE')} ${escort ? 't' : 'BRT'}.`,
+      'radio',
+    )
+    emit('shipSunk', { shipId: ship.id, lat: ship.lat, lon: ship.lon })
+    return
+  }
   const entry = {
     id: ship.id,
     name: ship.name,
@@ -158,6 +170,7 @@ function creditSinking(store, entity, ship) {
     `Versenkt: ${ship.name}, ${ship.type}, ${entry.brt.toLocaleString('de-DE')} ${escort ? 't' : 'BRT'} in ${entry.grid}.`,
     'contact',
   )
+  rewardSinking(store, entry.brt)
   emit('shipSunk', { shipId: ship.id, lat: ship.lat, lon: ship.lon })
 }
 

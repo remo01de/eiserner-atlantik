@@ -1,4 +1,130 @@
-// Kenndaten Typ VII C und Verbrauchsmodell.
+// Kenndaten der U-Boot-Typen (VII B, VII C, IX B), Realismusgrade und Verbrauchsmodell.
+
+export const BOAT_TYPES = {
+  VIIB: {
+    id: 'VIIB',
+    label: 'Typ VII B',
+    era: '1939–1940 · Nordsee & Atlantik',
+    summary: 'Wendig und schnell unter Wasser, etwas geringere Bunkerkapazität.',
+    surfaceSpeedScale: 1.01,
+    submergedSpeedScale: 1.05,
+    turnScale: 1.15,
+    diveScale: 1.08,
+    dieselBurnScale: 1.12,
+    crushDepth: 200,
+    bowTubes: 4,
+    sternTubes: 1,
+    reserveTorpedoes: 9, // 14 gesamt
+    defaultNames: ['U-47', 'U-48', 'U-99', 'U-100'],
+  },
+  VIIC: {
+    id: 'VIIC',
+    label: 'Typ VII C',
+    era: '1941 · Arbeitspferd der Atlantikschlacht',
+    summary: 'Ausgewogenes Atlantikboot mit solidem Druckkörper und 14 Torpedos.',
+    surfaceSpeedScale: 1.0,
+    submergedSpeedScale: 1.0,
+    turnScale: 1.0,
+    diveScale: 1.0,
+    dieselBurnScale: 1.0,
+    crushDepth: 220,
+    bowTubes: 4,
+    sternTubes: 1,
+    reserveTorpedoes: 9, // 14 gesamt
+    defaultNames: ['U-604', 'U-96', 'U-552', 'U-201'],
+  },
+  IXB: {
+    id: 'IXB',
+    label: 'Typ IX B',
+    era: '1940–1942 · Fern-U-Boot',
+    summary: '22 Torpedos (2 Heckrohre) und +45 % Reichweite, aber träger beim Tauchen.',
+    surfaceSpeedScale: 1.03,
+    submergedSpeedScale: 0.96,
+    turnScale: 0.85,
+    diveScale: 0.84,
+    dieselBurnScale: 0.68,
+    crushDepth: 230,
+    bowTubes: 4,
+    sternTubes: 2,
+    reserveTorpedoes: 16, // 22 gesamt
+    defaultNames: ['U-123', 'U-124', 'U-107', 'U-103'],
+  },
+}
+
+export function getBoatSpec(typeId = 'VIIC') {
+  return BOAT_TYPES[typeId] ?? BOAT_TYPES.VIIC
+}
+
+export function freshTubesForBoat(typeId = 'VIIC') {
+  const spec = getBoatSpec(typeId)
+  const tubes = []
+  let id = 1
+  for (let i = 0; i < spec.bowTubes; i++) {
+    tubes.push({
+      id: id++,
+      location: 'bow',
+      loaded: true,
+      type: i < 2 ? 'G7a' : 'G7e',
+      depth: 4,
+      status: 'loaded',
+      readyAtMs: null,
+      reloadAtMs: null,
+    })
+  }
+  for (let i = 0; i < spec.sternTubes; i++) {
+    tubes.push({
+      id: id++,
+      location: 'stern',
+      loaded: true,
+      type: 'G7e',
+      depth: 4,
+      status: 'loaded',
+      readyAtMs: null,
+      reloadAtMs: null,
+    })
+  }
+  return tubes
+}
+
+export const REALISM_PRESETS = {
+  einsteiger: {
+    id: 'einsteiger',
+    label: 'Einsteiger',
+    desc: 'Zieldaten-Automatik, taktische Konvoi-Übersicht auf der Karte, weniger Versager und mildere Schäden.',
+    tdcAutoFill: true,
+    mapLiveConvoys: true,
+    dudScale: 0.45,
+    damageScale: 0.65,
+    fatigueScale: 0.55,
+    detectionScale: 0.78,
+  },
+  standard: {
+    id: 'standard',
+    label: 'Standard',
+    desc: 'Ausgewogene Simulation: Zieldaten-Hilfe verfügbar, realistische Ortung, Schäden und Rudeltaktik.',
+    tdcAutoFill: true,
+    mapLiveConvoys: false,
+    dudScale: 1.0,
+    damageScale: 1.0,
+    fatigueScale: 1.0,
+    detectionScale: 1.0,
+  },
+  realistisch: {
+    id: 'realistisch',
+    label: 'Realistisch',
+    desc: 'Volle manuelle Feuerleitung (keine Zieldaten-Automatik), wachsame Eskorten, volle Ermüdung und Ausfälle.',
+    tdcAutoFill: false,
+    mapLiveConvoys: false,
+    dudScale: 1.25,
+    damageScale: 1.25,
+    fatigueScale: 1.25,
+    detectionScale: 1.2,
+  },
+}
+
+export function getRealism(id = 'standard') {
+  return REALISM_PRESETS[id] ?? REALISM_PRESETS.standard
+}
 
 /** Maschinentelegraf – Überwasser (Diesel). */
 export const SURFACE_ORDERS = [
@@ -50,8 +176,9 @@ export const DEPTH = {
 export const DIVE_RATE = { normal: 0.6, alarm: 1.25, surface: 0.5 } // m/s
 
 /** Ein angeschlagener Druckkörper hält weniger aus: bei 0 % noch 55 % der Nenn-Zerstörtiefe. */
-export function crushDepth(hullIntegrity) {
-  return DEPTH.crush * (0.55 + 0.45 * Math.max(0, hullIntegrity) / 100)
+export function crushDepth(hullIntegrity, boatType = 'VIIC') {
+  const nominal = getBoatSpec(boatType).crushDepth * (160 / 220)
+  return nominal * (0.55 + 0.45 * Math.max(0, hullIntegrity) / 100)
 }
 
 /** Wassereinbruch (t/h) → Absinkgeschwindigkeit (m/s), wenn das Boot nicht angeblasen wird. */

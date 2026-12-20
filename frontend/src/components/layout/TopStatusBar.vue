@@ -2,11 +2,16 @@
 import { computed, inject } from 'vue'
 import { useGameStore } from '../../stores/gameStore.js'
 import { formatDate, formatTime, formatBrt } from '../../utils/format.js'
+import { getBoatSpec } from '../../engine/uboatSpecs.js'
+import { damagedSubsystemCount } from '../../engine/CrewSystem.js'
 import TimeCompression from '../hud/TimeCompression.vue'
 
 const store = useGameStore()
 const audio = inject('audio')
-const emit = defineEmits(['menu', 'endPatrol'])
+const emit = defineEmits(['menu', 'endPatrol', 'command'])
+
+const boatLabel = computed(() => getBoatSpec(store.campaign.boatType).label)
+const damagedSubs = computed(() => damagedSubsystemCount(store))
 
 const phaseLabel = { day: 'Tag', dusk: 'Dämmerung', night: 'Nacht' }
 const phaseIcon = { day: 'wb_sunny', dusk: 'wb_twilight', night: 'dark_mode' }
@@ -65,7 +70,7 @@ function toggleRedLight() {
     <div class="cell plaque">
       <div class="plaque-inner">
         <span class="boat-id">{{ store.campaign.boatName }}</span>
-        <span class="boat-sub">Typ VII C · {{ store.campaign.patrolNumber }}. Fahrt</span>
+        <span class="boat-sub">{{ boatLabel }} · {{ store.campaign.patrolNumber }}. Fahrt</span>
       </div>
     </div>
 
@@ -123,6 +128,17 @@ function toggleRedLight() {
     </div>
 
     <div class="cell actions" role="group" aria-label="Zentrale-Schalter">
+      <button
+        type="button"
+        class="lamp-switch"
+        :class="{ warn: damagedSubs > 0 }"
+        aria-label="Bootsführung öffnen (Besatzung, Schäden, Kampagne, Taste C)"
+        title="Bootsführung: Besatzung, Schäden, Kampagne & Rudel (C)"
+        @click="emit('command')"
+      >
+        <q-icon name="engineering" size="14px" aria-hidden="true" />
+        <span class="sw-text">Zentrale{{ damagedSubs > 0 ? ` (${damagedSubs})` : '' }}</span>
+      </button>
       <button
         type="button"
         class="lamp-switch"
@@ -309,6 +325,11 @@ function toggleRedLight() {
 .lamp-switch[aria-pressed="true"] .red-bulb {
   background: #ff5c4d;
   box-shadow: 0 0 8px #ff5c4d;
+}
+.lamp-switch.warn {
+  color: var(--amber);
+  border-color: var(--amber-dim);
+  background: rgba(180, 90, 20, 0.2);
 }
 @media (hover: hover) {
   .lamp-switch:hover { color: var(--text); border-color: var(--brass-dim); }

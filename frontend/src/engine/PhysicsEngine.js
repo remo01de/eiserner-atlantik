@@ -1,7 +1,8 @@
 // Bewegung, Treibstoff, Tauchen (Torpedoballistik folgt in Meilenstein 3).
 import { angleDiff, bearingDeg, distanceNm, movePosition, normalize360 } from '../utils/geo.js'
 import { DEEP_WATER_M, isLand, KEEL_DRAFT_M, nearestSeaPoint, SHALLOW_DANGER_M, SHALLOW_WARN_M, waterDepthMeters } from '../data/coastline.js'
-import { batteryPerHour, CONSUMPTION, crushDepth, DEPTH, DIVE_RATE, dieselPerHour, FLOOD_SINK_PER_T, orderKnots } from './uboatSpecs.js'
+import { batteryPerHour, CONSUMPTION, crushDepth, DEPTH, DIVE_RATE, dieselPerHour, FLOOD_SINK_PER_T, getBoatSpec, orderKnots } from './uboatSpecs.js'
+import { deptEfficiency, subsystemFactor } from './CrewSystem.js'
 
 const WAYPOINT_REACHED_NM = 0.5
 
@@ -43,20 +44,29 @@ export function updateUboat(store, dt) {
   }
 
   // --- Ruder ---------------------------------------------------------------
+  const boat = getBoatSpec(store.campaign.boatType)
   const speedFactor = Math.min(1, Math.max(0.15, Math.abs(u.speedKnots) / 6))
-  const maxTurn = (submerged ? 2.0 : 2.5) * speedFactor * dt
+  const maxTurn = (submerged ? 2.0 : 2.5) * boat.turnScale * speedFactor * dt
   const diff = angleDiff(u.heading, u.targetHeading)
   u.heading = normalize360(u.heading + Math.max(-maxTurn, Math.min(maxTurn, diff)))
 
-  // --- Energieverfügbarkeit ------------------------------------------------
+  // --- Energieverfügbarkeit & Komponenten-Schäden --------------------------
+  const dieselFac = subsystemFactor(store, 'diesel')
+  const emotorFac = subsystemFactor(store, 'emotor')
+  const maschEff = deptEfficiency(u.crew?.maschine)
+  const crewSpeedScale = 0.88 + Math.min(0.2, Math.max(0, (maschEff - 0.6) * 0.28))
+
   let target = u.targetSpeedKnots
-  const usingDiesel = !submerged && u.dieselPercent > 0
+  const usingDiesel = !submerged && u.dieselPercent > 0 && dieselFac > 0
   if (!usingDiesel) {
-    // E-Maschine: unter Wasser oder Diesel leer
-    if (!submerged) target = Math.max(-2, Math.min(target, orderKnots('halb', true)))
-    if (u.batteryPercent <= 0) {
+    // E-Maschine: unter Wasser, Diesel leer oder Diesel ausgefallen
+    if (target > 0) target *= boat.submergedSpeedScale * crewSpeedScale
+    const maxSub = orderKnots('ak', true) * boat.submergedSpeedScale * emotorFac * crewSpeedScale
+    if (!submerged) target = Math.max(-2 * emotorFac, Math.min(target, orderKnots('halb', true) * emotorFac))
+    else target = Math.max(-2 * emotorFac, Math.min(target, maxSub))
+    if (u.batteryPercent <= 0 || emotorFac <= 0) {
       target = 0
-      if (!store._batteryWarned) {
+      if (u.batteryPercent <= 0 && !store._batteryWarned) {
         store.addLog('Batterie erschöpft! E-Maschine steht. Auftauchen nötig.', 'alarm')
         store.$audio?.voice?.('battery_low', { priority: 2 })
         store._batteryWarned = true
@@ -68,8 +78,10 @@ export function updateUboat(store, dt) {
   } else {
     store._batteryWarned = false
     if (u.batteryPercent > 25) store._batteryLowSpoken = false
+    if (target > 0) target *= boat.surfaceSpeedScale * crewSpeedScale
+    const maxSurf = orderKnots('ak', false) * boat.surfaceSpeedScale * dieselFac * crewSpeedScale
+    target = Math.max(-5 * dieselFac, Math.min(target, maxSurf))
   }
-  if (submerged) target = Math.max(-2, Math.min(target, orderKnots('ak', true)))
 
   // --- Fahrt ---------------------------------------------------------------
   const accel = (submerged ? 0.02 : 0.03) * dt
@@ -115,9 +127,10 @@ export function updateUboat(store, dt) {
   // --- Verbrauch -----------------------------------------------------------
   if (usingDiesel) {
     const charging = u.batteryPercent < 100
-    u.dieselPercent = Math.max(0, u.dieselPercent - dieselPerHour(u.speedKnots, charging) * hours)
+    const burnMult = boat.dieselBurnScale * (dieselFac < 1 ? 1.2 : 1)
+    u.dieselPercent = Math.max(0, u.dieselPercent - dieselPerHour(u.speedKnots, charging) * burnMult * hours)
     if (charging) {
-      const rate = u.telegraph === 'ak' ? CONSUMPTION.chargeRateAtFlank : CONSUMPTION.chargeRate
+      const rate = (u.telegraph === 'ak' ? CONSUMPTION.chargeRateAtFlank : CONSUMPTION.chargeRate) * dieselFac
       u.batteryPercent = Math.min(100, u.batteryPercent + rate * hours)
     }
     if (u.dieselPercent <= 0 && !store._dieselWarned) {
@@ -222,7 +235,7 @@ export function updateUboat(store, dt) {
   }
 
   // --- Druckkörper ---------------------------------------------------------
-  const crush = crushDepth(u.hullIntegrity)
+  const crush = crushDepth(u.hullIntegrity, store.campaign.boatType)
   if (u.depthMeters > crush) {
     // Schaden pro Stunde wächst linear mit der Überschreitung (40 m drüber ≈ 2 %/min)
     const damagePerHour = (u.depthMeters - crush) * 3
@@ -244,6 +257,11 @@ export function updateUboat(store, dt) {
 
 function updateDepth(store, dt) {
   const u = store.uboat
+  const boat = getBoatSpec(store.campaign.boatType)
+  const planesFac = subsystemFactor(store, 'planes')
+  const zEff = deptEfficiency(u.crew?.zentrale)
+  const diveMult = boat.diveScale * (0.85 + Math.min(0.25, Math.max(0, (zEff - 0.6) * 0.35)))
+  const planeRate = planesFac > 0 ? planesFac : 0.2
   const before = u.depthMeters
   const diff = u.targetDepthMeters - u.depthMeters
   // Tiefenruder halten das Boot nur mit Fahrt; Wassereinbruch macht es schwer.
@@ -252,15 +270,15 @@ function updateDepth(store, dt) {
   // Mit Geschützbedienung an Deck wird erst nach deren Einsteigen geflutet
   const holdDive = u.diveDelayUntilMs != null && store.campaign.worldTimeMs < u.diveDelayUntilMs
   if (u.diveDelayUntilMs != null && !holdDive) u.diveDelayUntilMs = null
-  const lift = DIVE_RATE.surface * Math.min(1, Math.max(0.25, Math.abs(u.speedKnots) / 4))
+  const lift = DIVE_RATE.surface * diveMult * planeRate * Math.min(1, Math.max(0.25, Math.abs(u.speedKnots) / 4))
   const sink = !blowing && u.depthMeters > DEPTH.surfaceMax ? u.floodingRate * FLOOD_SINK_PER_T : 0
   if (diff < -0.01) {
-    const up = blowing ? DIVE_RATE.surface : lift - sink
+    const up = blowing ? DIVE_RATE.surface * diveMult : lift - sink
     if (up > 0) u.depthMeters -= Math.min(-diff, up * dt)
     else u.depthMeters += -up * dt
   } else {
     if (diff > 0.01 && !holdDive) {
-      const rate = u.diveMode === 'alarm' ? DIVE_RATE.alarm : DIVE_RATE.normal
+      const rate = (u.diveMode === 'alarm' ? DIVE_RATE.alarm : DIVE_RATE.normal) * diveMult * planeRate
       u.depthMeters += Math.min(diff, rate * dt)
     } else if (diff <= 0.01) {
       u.depthMeters = u.targetDepthMeters

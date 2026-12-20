@@ -7,7 +7,7 @@ import { tdcAutoFill, tdcTakeOptics } from '../../engine/TorpedoSystem.js'
 import { stadimeterRange } from '../../utils/ballistics.js'
 import { normalize180, normalize360 } from '../../utils/geo.js'
 import { formatCourse } from '../../utils/format.js'
-import { DEPTH } from '../../engine/uboatSpecs.js'
+import { DEPTH, getRealism } from '../../engine/uboatSpecs.js'
 import { estimateRange, GUN } from '../../engine/DeckGun.js'
 import { HAPTIC } from '../../utils/haptics.js'
 
@@ -330,11 +330,14 @@ function sendToTdc() {
   HAPTIC.action()
 }
 
+const autoFillAllowed = computed(() => getRealism(store.campaign.realism).tdcAutoFill)
+
 function autoFill() {
   if (!target.value) return
-  tdcAutoFill(store, target.value)
-  store.addLog(`TVhRe: Zieldaten für ${ident.value.type} eingestellt (Hilfe).`)
-  HAPTIC.action()
+  if (tdcAutoFill(store, target.value)) {
+    store.addLog(`TVhRe: Zieldaten für ${ident.value.type} eingestellt (Hilfe).`)
+    HAPTIC.action()
+  }
 }
 
 // Press-and-hold für Daumen-Feinsteuerung
@@ -658,8 +661,8 @@ const unavailableText = computed(() => {
           <button type="button" class="wide accent touch-btn" @click="sendToTdc">
             {{ optic === 'periscope' && store.optics.stadimeter ? 'Peilung + Entf.' : 'Peilung' }} → TVhRe
           </button>
-          <button type="button" class="wide touch-btn" :disabled="!target" @click="autoFill">
-            Zieldaten übernehmen (Hilfe)
+          <button type="button" class="wide touch-btn" :disabled="!target || !autoFillAllowed" @click="autoFill">
+            {{ autoFillAllowed ? 'Zieldaten übernehmen (Hilfe)' : 'Automatik gesperrt (Realistisch)' }}
           </button>
         </template>
       </div>

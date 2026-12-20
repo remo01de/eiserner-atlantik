@@ -296,7 +296,9 @@ export class MapRenderer {
     this.drawTrack(ctx, s.uboat)
     this.drawHydrophoneBearings(ctx, s)
     this.drawMarkers(ctx, s)
+    this.drawLiveConvoys(ctx, s)
     this.drawContacts(ctx, s)
+    this.drawWolfpack(ctx, s)
     this.drawTorpedoPreview(ctx, s)
     this.drawTorpedoes(ctx, s)
     this.drawWaypoints(ctx, s.uboat, s.now)
@@ -628,6 +630,57 @@ export class MapRenderer {
       const age = c.lost ? ` · zuletzt ${formatShortDateTime(c.lastMs)}` : ''
       this.label(ctx, `${c.label}${c.lost ? ' ?' : ''}${stateTag}${age}`, p.x + 10, p.y - 9, COLORS.contact)
       ctx.globalAlpha = 1
+    }
+  }
+
+  /** Im Einsteiger-Modus zeigt die Karte die ungefähre Echtzeit-Lage aktiver Geleitzüge als taktische Hilfe. */
+  drawLiveConvoys(ctx, s) {
+    if (!s.liveConvoys?.length) return
+    const v = this.view
+    const contacted = new Set((s.contacts ?? []).filter((c) => !c.lost).map((c) => c.entityId))
+    for (const cv of s.liveConvoys) {
+      if (contacted.has(cv.id)) continue
+      const p = v.project(cv.lat, cv.lon)
+      if (p.x < -30 || p.y < -30 || p.x > v.width + 30 || p.y > v.height + 30) continue
+      const rad = ((cv.course ?? 0) * Math.PI) / 180
+      ctx.save()
+      ctx.globalAlpha = 0.55
+      this.arrow(ctx, p.x, p.y, p.x + Math.sin(rad) * 26, p.y - Math.cos(rad) * 26, '#fb923c')
+      ctx.strokeStyle = '#fb923c'
+      ctx.lineWidth = 1.4
+      ctx.beginPath()
+      ctx.arc(p.x, p.y, 6, 0, Math.PI * 2)
+      ctx.stroke()
+      this.label(ctx, `${cv.name} (${cv.ships?.length ?? 0})`, p.x + 10, p.y - 8, '#fdba74', 11)
+      ctx.restore()
+    }
+  }
+
+  /** Verbündete Rudel-U-Boote (Wolfspacktaktik) in Cyan auf der Seekarte. */
+  drawWolfpack(ctx, s) {
+    if (!s.wolfpack?.length) return
+    const v = this.view
+    const stateLabel = { APPROACH: 'läuft an', SHADOW: 'Fühlung', ATTACK: 'greift an', DISENGAGE: 'löst sich' }
+    for (const b of s.wolfpack) {
+      const p = v.project(b.lat, b.lon)
+      if (p.x < -30 || p.y < -30 || p.x > v.width + 30 || p.y > v.height + 30) continue
+      const rad = (b.course * Math.PI) / 180
+      ctx.save()
+      ctx.translate(p.x, p.y)
+      ctx.rotate(rad)
+      ctx.fillStyle = '#22d3ee'
+      ctx.strokeStyle = '#083344'
+      ctx.lineWidth = 1.3
+      ctx.beginPath()
+      ctx.moveTo(0, -9)
+      ctx.lineTo(4.5, 6)
+      ctx.lineTo(0, 3)
+      ctx.lineTo(-4.5, 6)
+      ctx.closePath()
+      ctx.fill()
+      ctx.stroke()
+      ctx.restore()
+      this.label(ctx, `${b.name} · ${stateLabel[b.state] ?? b.state}`, p.x + 10, p.y - 6, '#67e8f9', 11)
     }
   }
 

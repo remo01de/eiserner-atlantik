@@ -16,6 +16,8 @@ import { formatBrt, formatDateTime } from './utils/format.js'
 import LeaderboardDialog from './components/layout/LeaderboardDialog.vue'
 import ManualDialog from './components/layout/ManualDialog.vue'
 import TutorialGuide from './components/layout/TutorialGuide.vue'
+import CommandPanel from './components/layout/CommandPanel.vue'
+import { BOAT_TYPES, REALISM_PRESETS } from './engine/uboatSpecs.js'
 
 const $q = useQuasar()
 const store = useGameStore()
@@ -46,8 +48,11 @@ function toggleVoice(val) {
 const hasSave = ref(store.hasSave())
 const leaderboardOpen = ref(false)
 const manualOpen = ref(false)
+const commandOpen = ref(false)
 const patrolSummary = ref(null)
 const captainInput = ref(store.campaign.captainName)
+const selectedBoatType = ref(store.campaign.boatType ?? 'VIIC')
+const selectedRealism = ref(store.campaign.realism ?? 'standard')
 const remoteLoading = ref(false)
 
 const stationComponents = {
@@ -78,7 +83,7 @@ function begin(load = false) {
   if (load) {
     store.loadGame()
   } else {
-    store.newGame()
+    store.newGame({ boatType: selectedBoatType.value, realism: selectedRealism.value })
     if (captainInput.value.trim()) store.campaign.captainName = captainInput.value.trim().slice(0, 64)
     audio.voice('new_patrol', { priority: 0, delayMs: 250 })
   }
@@ -121,13 +126,18 @@ function closeSummary() {
   store.campaign.timeScale = 1
 }
 
+let unsubRecord = null
 onMounted(() => {
   store.campaign.timeScale = 0
   store.checkBackend()
   loop.start()
   window.addEventListener('keydown', onKey)
+  unsubRecord = audio.onRecordState((s) => {
+    store.ui.recordPlaying = !!s.playing && !s.pausedByAlarm
+  })
 })
 onBeforeUnmount(() => {
+  unsubRecord?.()
   loop.stop()
   window.removeEventListener('keydown', onKey)
   delete document.documentElement.dataset.lighting
@@ -151,6 +161,9 @@ function onKey(ev) {
     case 's': store.surface(); break
     case 'l':
       if (store.ui.alarm !== 'alarm') store.ui.redLight = !store.ui.redLight
+      break
+    case 'c':
+      commandOpen.value = !commandOpen.value
       break
     case ' ':
       if (ev.target instanceof HTMLButtonElement) return
@@ -231,7 +244,7 @@ watchEffect(() => {
 
 <template>
   <div class="app" :class="{ shaking }">
-    <TopStatusBar @menu="menuOpen = true" @end-patrol="endPatrol" />
+    <TopStatusBar @menu="menuOpen = true" @end-patrol="endPatrol" @command="commandOpen = true" />
     <main class="station">
       <KeepAlive :include="['MapStation', 'HydrophoneStation']">
         <component :is="current" />
@@ -266,9 +279,41 @@ watchEffect(() => {
           <div><kbd>P</kbd> Sehrohrtiefe</div>
           <div><kbd>S</kbd> Auftauchen</div>
           <div><kbd>L</kbd> Rotlicht</div>
+          <div><kbd>C</kbd> Zentrale / Crew</div>
           <div><kbd>Leertaste</kbd> Torpedo los</div>
         </div>
-        <q-input v-model="captainInput" dark dense outlined maxlength="64" label="Kommandant" class="captain" color="amber" />
+        <div class="start-config">
+          <q-input v-model="captainInput" dark dense outlined maxlength="64" label="Kommandant" class="captain" color="amber" />
+          <div class="cfg-block">
+            <div class="label">Bootstyp</div>
+            <div class="cfg-seg">
+              <button
+                v-for="b in Object.values(BOAT_TYPES)"
+                :key="b.id"
+                type="button"
+                class="cfg-btn"
+                :class="{ on: selectedBoatType === b.id }"
+                :title="b.summary"
+                @click="selectedBoatType = b.id"
+              >{{ b.label }}</button>
+            </div>
+          </div>
+          <div class="cfg-block">
+            <div class="label">Realismusgrad</div>
+            <div class="cfg-seg">
+              <button
+                v-for="r in Object.values(REALISM_PRESETS)"
+                :key="r.id"
+                type="button"
+                class="cfg-btn"
+                :class="{ on: selectedRealism === r.id }"
+                :title="r.desc"
+                @click="selectedRealism = r.id"
+              >{{ r.label }}</button>
+            </div>
+          </div>
+        </div>
+        <div class="cfg-desc">{{ BOAT_TYPES[selectedBoatType].summary }} · {{ REALISM_PRESETS[selectedRealism].desc }}</div>
         <div class="actions">
           <q-btn unelevated color="amber-9" text-color="black" icon="anchor" label="Auslaufen · Neue Feindfahrt" @click="begin(false)" />
           <q-btn outline color="cyan-4" icon="school" label="Ausbildungsfahrt (Tutorial)" @click="beginTutorial" />
@@ -295,6 +340,7 @@ watchEffect(() => {
           <q-btn outline color="cyan-4" icon="save" label="Speichern" @click="save" />
           <q-btn outline color="blue-grey-4" icon="folder_open" label="Laden (lokal)" :disable="!hasSave" @click="load" />
           <q-btn outline color="cyan-4" icon="cloud_download" label="Laden (Server)" :disable="store.ui.backend !== 'online'" @click="loadRemote" />
+          <q-btn outline color="amber-5" icon="engineering" label="Zentrale · Crew, Schäden & Rudel" @click="menuOpen = false; commandOpen = true" />
           <q-btn outline color="amber-5" icon="military_tech" label="Bestenliste" @click="menuOpen = false; leaderboardOpen = true" />
           <q-btn outline color="amber-4" icon="menu_book" label="Handbuch" @click="menuOpen = false; manualOpen = true" />
           <q-btn outline color="cyan-4" icon="school" :label="store.tutorial.active ? 'Ausbildungs-Leitfaden ausblenden' : 'Ausbildungs-Leitfaden einblenden'" @click="menuOpen = false; store.toggleTutorialGuide()" />
@@ -310,6 +356,7 @@ watchEffect(() => {
 
     <LeaderboardDialog v-model="leaderboardOpen" :highlight="store.campaign.captainName" />
     <ManualDialog v-model="manualOpen" />
+    <CommandPanel v-model="commandOpen" />
 
     <!-- Feindfahrt beendet -->
     <q-dialog :model-value="!!patrolSummary" persistent>
@@ -469,7 +516,17 @@ kbd {
 }
 .actions { display: flex; flex-wrap: wrap; gap: 10px; }
 .go-title { font-family: var(--font-label); font-size: 22px; font-weight: 700; margin-top: 4px; }
-.captain { max-width: 320px; margin-bottom: 18px; }
+.start-config { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 14px; margin-bottom: 8px; }
+.captain { grid-column: 1 / -1; max-width: 340px; margin-bottom: 2px; }
+.cfg-block { display: flex; flex-direction: column; gap: 4px; }
+.cfg-seg { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
+.cfg-btn {
+  min-block-size: 28px; padding: 2px 6px; font-family: var(--font-label); font-weight: 700; font-size: 11px;
+  letter-spacing: 0.06em; text-transform: uppercase; background: var(--panel-2); color: var(--muted);
+  border: 1px solid var(--line); border-radius: 2px; cursor: pointer;
+}
+.cfg-btn.on { background: #3d2c0b; border-color: var(--brass); color: var(--brass-bright); }
+.cfg-desc { font-size: 11px; color: var(--muted); line-height: 1.4; margin-bottom: 14px; }
 .backend-hint { margin-top: 14px; font-size: 10px; }
 .sum { width: 100%; border-collapse: collapse; font-size: 12px; }
 .sum td { padding: 3px 4px; border-bottom: 1px solid var(--line); }

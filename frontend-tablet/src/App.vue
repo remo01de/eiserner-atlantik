@@ -17,6 +17,8 @@ import { HAPTIC } from './utils/haptics.js'
 import LeaderboardDialog from './components/layout/LeaderboardDialog.vue'
 import ManualDialog from './components/layout/ManualDialog.vue'
 import TutorialGuide from './components/layout/TutorialGuide.vue'
+import CommandPanel from './components/layout/CommandPanel.vue'
+import { BOAT_TYPES, REALISM_PRESETS } from './engine/uboatSpecs.js'
 
 const $q = useQuasar()
 const store = useGameStore()
@@ -50,8 +52,11 @@ function toggleVoice(val) {
 const hasSave = ref(store.hasSave())
 const leaderboardOpen = ref(false)
 const manualOpen = ref(false)
+const commandOpen = ref(false)
 const patrolSummary = ref(null)
 const captainInput = ref(store.campaign.captainName)
+const selectedBoatType = ref(store.campaign.boatType ?? 'VIIC')
+const selectedRealism = ref(store.campaign.realism ?? 'standard')
 const remoteLoading = ref(false)
 
 const stationComponents = {
@@ -82,7 +87,7 @@ function begin(load = false) {
   if (load) {
     store.loadGame()
   } else {
-    store.newGame()
+    store.newGame({ boatType: selectedBoatType.value, realism: selectedRealism.value })
     if (captainInput.value.trim()) store.campaign.captainName = captainInput.value.trim().slice(0, 64)
     audio.voice('new_patrol', { priority: 0, delayMs: 250 })
   }
@@ -126,12 +131,17 @@ function closeSummary() {
   store.campaign.timeScale = 1
 }
 
+let unsubRecord = null
 onMounted(() => {
   store.campaign.timeScale = 0
   store.checkBackend()
   loop.start()
+  unsubRecord = audio.onRecordState((s) => {
+    store.ui.recordPlaying = !!s.playing && !s.pausedByAlarm
+  })
 })
 onBeforeUnmount(() => {
+  unsubRecord?.()
   loop.stop()
   delete document.documentElement.dataset.lighting
 })
@@ -200,14 +210,14 @@ watchEffect(() => {
 })
 
 // Native Top-Layer-Schublade schließen, sobald ein modaler Spiel-Dialog öffnet
-watch([gameOver, patrolSummary, menuOpen, leaderboardOpen, manualOpen], ([over, summary, menu, lb, manual]) => {
-  if (over || summary || menu || lb || manual) helmOpen.value = false
+watch([gameOver, patrolSummary, menuOpen, leaderboardOpen, manualOpen, commandOpen], ([over, summary, menu, lb, manual, cmd]) => {
+  if (over || summary || menu || lb || manual || cmd) helmOpen.value = false
 })
 </script>
 
 <template>
   <div class="app" :class="{ shaking }">
-    <TopStatusBar @menu="menuOpen = true" @end-patrol="endPatrol" />
+    <TopStatusBar @menu="menuOpen = true" @end-patrol="endPatrol" @command="commandOpen = true" />
     <main class="station">
       <KeepAlive :include="['MapStation', 'HydrophoneStation']">
         <component :is="current" @open-helm="helmOpen = true" />
@@ -246,7 +256,36 @@ watch([gameOver, patrolSummary, menuOpen, leaderboardOpen, manualOpen], ([over, 
           <div class="tg-item"><q-icon name="fullscreen" size="20px" class="text-brass" /><span><strong>Vollbild / PWA:</strong> Zum Home-Bildschirm hinzufügen für Vollbild</span></div>
         </div>
 
-        <q-input v-model="captainInput" dark outlined maxlength="64" label="Kommandant" class="captain" color="amber" />
+        <div class="start-config">
+          <q-input v-model="captainInput" dark outlined maxlength="64" label="Kommandant" class="captain" color="amber" />
+          <div class="cfg-block">
+            <div class="label">Bootstyp</div>
+            <div class="cfg-seg">
+              <button
+                v-for="b in Object.values(BOAT_TYPES)"
+                :key="b.id"
+                type="button"
+                class="cfg-btn touch-btn"
+                :class="{ on: selectedBoatType === b.id }"
+                @click="selectedBoatType = b.id; HAPTIC.tap()"
+              >{{ b.label }}</button>
+            </div>
+          </div>
+          <div class="cfg-block">
+            <div class="label">Realismusgrad</div>
+            <div class="cfg-seg">
+              <button
+                v-for="r in Object.values(REALISM_PRESETS)"
+                :key="r.id"
+                type="button"
+                class="cfg-btn touch-btn"
+                :class="{ on: selectedRealism === r.id }"
+                @click="selectedRealism = r.id; HAPTIC.tap()"
+              >{{ r.label }}</button>
+            </div>
+          </div>
+        </div>
+        <div class="cfg-desc">{{ BOAT_TYPES[selectedBoatType].summary }} · {{ REALISM_PRESETS[selectedRealism].desc }}</div>
 
         <div class="actions">
           <q-btn unelevated size="lg" color="amber-9" text-color="black" icon="anchor" label="Auslaufen · Neue Feindfahrt" @click="begin(false)" />
@@ -274,6 +313,7 @@ watch([gameOver, patrolSummary, menuOpen, leaderboardOpen, manualOpen], ([over, 
           <q-btn outline size="md" color="cyan-4" icon="save" label="Spielstand speichern" @click="save" />
           <q-btn outline size="md" color="blue-grey-4" icon="folder_open" label="Laden (lokal)" :disable="!hasSave" @click="load" />
           <q-btn outline size="md" color="cyan-4" icon="cloud_download" label="Laden (Server)" :disable="store.ui.backend !== 'online'" @click="loadRemote" />
+          <q-btn outline size="md" color="amber-5" icon="engineering" label="Zentrale · Crew, Schäden & Rudel" @click="menuOpen = false; commandOpen = true" />
           <q-btn outline size="md" color="amber-5" icon="military_tech" label="Bestenliste" @click="menuOpen = false; leaderboardOpen = true" />
           <q-btn outline size="md" color="amber-4" icon="menu_book" label="Tablet-Handbuch" @click="menuOpen = false; manualOpen = true" />
           <q-btn outline size="md" color="cyan-4" icon="school" :label="store.tutorial.active ? 'Ausbildungs-Leitfaden ausblenden' : 'Ausbildungs-Leitfaden einblenden'" @click="menuOpen = false; store.toggleTutorialGuide()" />
@@ -291,6 +331,7 @@ watch([gameOver, patrolSummary, menuOpen, leaderboardOpen, manualOpen], ([over, 
 
     <LeaderboardDialog v-model="leaderboardOpen" :highlight="store.campaign.captainName" />
     <ManualDialog v-model="manualOpen" />
+    <CommandPanel v-model="commandOpen" />
 
     <!-- Feindfahrt beendet -->
     <q-dialog :model-value="!!patrolSummary" persistent>
@@ -444,7 +485,17 @@ h1 {
 }
 .tg-item { display: flex; align-items: center; gap: 9px; }
 .tg-item strong { color: var(--text); }
-.captain { max-width: 340px; margin-bottom: 16px; }
+.start-config { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px 14px; margin-bottom: 8px; }
+.captain { grid-column: 1 / -1; max-width: 360px; margin-bottom: 2px; }
+.cfg-block { display: flex; flex-direction: column; gap: 4px; }
+.cfg-seg { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.cfg-btn {
+  min-block-size: 42px; padding: 4px 8px; font-family: var(--font-label); font-weight: 700; font-size: 12px;
+  letter-spacing: 0.06em; text-transform: uppercase; background: var(--panel-2); color: var(--muted);
+  border: 1px solid var(--line); border-radius: 5px; cursor: pointer;
+}
+.cfg-btn.on { background: #3d2c0b; border-color: var(--brass); color: var(--brass-bright); }
+.cfg-desc { font-size: 12px; color: var(--muted); line-height: 1.45; margin-bottom: 14px; }
 .actions { display: flex; flex-wrap: wrap; gap: 10px; }
 .backend-hint { margin-top: 14px; font-size: 10.5px; }
 .menu-card { width: min(380px, 92vw); }

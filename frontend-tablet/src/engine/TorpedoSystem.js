@@ -3,9 +3,10 @@ import { angleDiff, bearingDeg, distanceNm, DEG, METERS_PER_NM, movePosition, no
 import { firingSolution, TORPEDO_SPECS } from '../utils/ballistics.js'
 import { shipDimensions } from '../data/ships.js'
 import { isLand } from '../data/coastline.js'
-import { DEPTH } from './uboatSpecs.js'
+import { DEPTH, getRealism } from './uboatSpecs.js'
 import { allShips } from './shipPositions.js'
 import { applyTorpedoHit } from './DamageSystem.js'
+import { deptEfficiency, subsystemFactor } from './CrewSystem.js'
 import { emit } from './events.js'
 
 export const TUBE_FLOOD_MS = 20 * 1000
@@ -15,7 +16,7 @@ const ARMING_DISTANCE_M = 300
 const DUD_RATE = { G7a: 0.08, G7e: 0.15 } // Torpedokrise 1940/41 lässt grüßen
 const TURN_RATE = 12 // °/s nach dem Ausstoß
 const LAUNCH_OFFSET_M = 35 // Geradeauslauf vor dem Eindrehen
-const TUBE_NAMES = ['I', 'II', 'III', 'IV', 'V']
+const TUBE_NAMES = ['I', 'II', 'III', 'IV', 'V', 'VI']
 const KN_TO_MPS = METERS_PER_NM / 3600
 
 export const tubeName = (id) => TUBE_NAMES[id - 1] ?? String(id)
@@ -42,8 +43,14 @@ export function selectedTube(store) {
 export function floodTube(store, id) {
   const t = store.uboat.tubes.find((x) => x.id === id)
   if (!t || t.status !== 'loaded') return false
+  const tubeFac = subsystemFactor(store, 'tubes')
+  if (tubeFac <= 0) {
+    store.addLog('Torpedorohre ausgefallen – Reparatur in der Zentrale anweisen.', 'warn')
+    return false
+  }
+  const speed = Math.max(0.4, deptEfficiency(store.uboat.crew?.torpedo) * tubeFac)
   t.status = 'flooding'
-  t.readyAtMs = store.campaign.worldTimeMs + TUBE_FLOOD_MS
+  t.readyAtMs = store.campaign.worldTimeMs + Math.round(TUBE_FLOOD_MS / speed)
   store.addLog(`Rohr ${tubeName(id)} bewässern.`)
   store.$audio?.voice?.('tube_flood', { priority: 0 })
   return true
@@ -51,13 +58,15 @@ export function floodTube(store, id) {
 
 function updateTubes(store) {
   const now = store.campaign.worldTimeMs
+  const tubeFac = subsystemFactor(store, 'tubes')
+  const reloadSpeed = Math.max(0.4, deptEfficiency(store.uboat.crew?.torpedo) * Math.max(0.35, tubeFac))
   for (const t of store.uboat.tubes) {
     if (t.status === 'flooding' && now >= t.readyAtMs) {
       t.status = 'ready'
       store.addLog(`Rohr ${tubeName(t.id)} klar.`)
       store.$audio?.voice?.('tube_ready', { priority: 0 })
-    } else if (t.status === 'empty' && store.uboat.reserveTorpedoes > 0 && !t.reloadAtMs) {
-      t.reloadAtMs = now + RELOAD_MS[t.location]
+    } else if (t.status === 'empty' && store.uboat.reserveTorpedoes > 0 && !t.reloadAtMs && tubeFac > 0) {
+      t.reloadAtMs = now + Math.round(RELOAD_MS[t.location] / reloadSpeed)
       t.status = 'reloading'
       store.uboat.reserveTorpedoes--
     } else if (t.status === 'reloading' && now >= t.reloadAtMs) {
@@ -137,8 +146,12 @@ export function tdcSetValue(store, field, value) {
   updateTdc(store)
 }
 
-/** Hilfe: exakte Zieldaten eines erfassten Schiffs einspeisen. */
+/** Hilfe: exakte Zieldaten eines erfassten Schiffs einspeisen (im Realismusgrad „Realistisch“ gesperrt). */
 export function tdcAutoFill(store, target) {
+  if (!getRealism(store.campaign.realism).tdcAutoFill) {
+    store.addLog('Realismusgrad „Realistisch“: Zieldaten müssen manuell gemessen und eingestellt werden.', 'warn')
+    return false
+  }
   const tdc = store.uboat.tdc
   ensureTdcMeta(tdc)
   tdc.targetName = target.ship?.type ?? null
@@ -150,6 +163,7 @@ export function tdcAutoFill(store, target) {
   tdc.inputTimeMs = store.campaign.worldTimeMs
   tdc.hasData = true
   updateTdc(store)
+  return true
 }
 
 export function tdcClear(store) {
@@ -315,6 +329,7 @@ export function fireTorpedo(store, opts = {}) {
     return { ok: false, message }
   }
   if (store.campaign.gameOver) return fail('Boot verloren.')
+  if (subsystemFactor(store, 'tubes') <= 0) return fail('Torpedorohre ausgefallen – Reparatur nötig.')
   if (u.depthMeters > DEPTH.periscopeMax + 1) return fail(`Zu tief zum Schießen (${Math.round(u.depthMeters)} m).`)
   if (!tube) return fail('Kein Rohr gewählt.')
   if (tube.status === 'loaded') return fail(`Rohr ${name} ist nicht bewässert.`)
@@ -467,7 +482,7 @@ export function updateTorpedoes(store, dt) {
       if (t.runMeters < ARMING_DISTANCE_M) {
         store.addLog(`Aufschlag an ${name} – Torpedo noch nicht scharf!`, 'warn')
         emit('dud', { lat: t.lat, lon: t.lon })
-      } else if (Math.random() < DUD_RATE[t.type]) {
+      } else if (Math.random() < DUD_RATE[t.type] * getRealism(store.campaign.realism).dudScale) {
         store.addLog(`Torpedoversager! Aufschlag an ${name} ohne Detonation.`, 'warn')
         emit('dud', { lat: t.lat, lon: t.lon })
       } else {

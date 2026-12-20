@@ -8,7 +8,8 @@ import { sunElevationDeg } from '../utils/astro.js'
 import { PROFILE_FACTOR, visibilityState, visualRangeNm } from '../utils/ballistics.js'
 import { shipPose } from './shipPositions.js'
 import { emit } from './events.js'
-import { DEPTH } from './uboatSpecs.js'
+import { DEPTH, getRealism } from './uboatSpecs.js'
+import { applyCombatSubsystemDamage } from './CrewSystem.js'
 import { isLand, nearestSeaPoint } from '../data/coastline.js'
 
 export const ASDIC = { rangeNm: 3.5, halfConeDeg: 20, pingIntervalS: 4, deadZoneM: 180 }
@@ -168,6 +169,7 @@ function sightChance(store, distNm) {
     range *= (1 + Math.abs(u.speedKnots) / 4) * (0.5 + store.optics.periscopeExtension)
     if (store.weather.waveHeightMeters > 1.5) range *= 0.55
   }
+  range *= getRealism(store.campaign.realism).detectionScale
   if (distNm >= range) return 0
   return Math.min(1, 1.3 * (1 - distNm / range)) * (vis === 'periscope' ? 0.2 : 0.35)
 }
@@ -176,7 +178,7 @@ function sightChance(store, distNm) {
 function asdicDetects(store, esc, distNm, bearingToBoat) {
   const u = store.uboat
   if (u.depthMeters <= DEPTH.surfaceMax) return false
-  if (distNm > ASDIC.rangeNm) return false
+  if (distNm > ASDIC.rangeNm * getRealism(store.campaign.realism).detectionScale) return false
   const deadZone = Math.max(ASDIC.deadZoneM, u.depthMeters * 1.2)
   if (distNm * METERS_PER_NM < deadZone) return false
   const sonarBearing = normalize360(esc.course + esc.ai.sonarRel)
@@ -466,10 +468,12 @@ function gunfire(store, esc, dist) {
   }
   const pHit = 0.05 + 0.3 * Math.pow(Math.max(0, 1 - dist / 4), 1.3)
   if (Math.random() < pHit) {
-    u.hullIntegrity = Math.max(0, u.hullIntegrity - rand(3, 9))
-    u.floodingRate += rand(2, 6)
+    const dmgScale = getRealism(store.campaign.realism).damageScale
+    u.hullIntegrity = Math.max(0, u.hullIntegrity - rand(3, 9) * dmgScale)
+    u.floodingRate += rand(2, 6) * dmgScale
     store.addLog('Granattreffer! Schäden am Turm und Druckkörper.', 'alarm')
     store.$audio?.voice?.('flooding', { priority: 2 })
+    applyCombatSubsystemDamage(store, 0.35, 'Granattreffer')
     emit('shellHit', { lat: u.lat, lon: u.lon })
     if (u.hullIntegrity <= 0 && !store.campaign.gameOver) {
       store.campaign.gameOver = { reason: `${store.campaign.boatName} wurde von Geschützfeuer versenkt.` }
@@ -491,17 +495,21 @@ function detonate(store, dc) {
   const d = Math.hypot(horiz, dc.depth - u.depthMeters)
   emit('depthCharge', { lat: dc.lat, lon: dc.lon, depth: dc.depth, distance: d })
   const now = store.campaign.worldTimeMs
+  const dmgScale = getRealism(store.campaign.realism).damageScale
   let severity = 0
   if (d < DEPTH_CHARGE.lethalM) {
     severity = 1
-    u.hullIntegrity = Math.max(0, u.hullIntegrity - rand(45, 70))
-    u.floodingRate += rand(30, 60)
+    u.hullIntegrity = Math.max(0, u.hullIntegrity - rand(45, 70) * dmgScale)
+    u.floodingRate += rand(30, 60) * dmgScale
   } else if (d < DEPTH_CHARGE.damageRadiusM) {
     const f = Math.pow(1 - (d - DEPTH_CHARGE.lethalM) / (DEPTH_CHARGE.damageRadiusM - DEPTH_CHARGE.lethalM), 2)
     severity = f
-    u.hullIntegrity = Math.max(0, u.hullIntegrity - 30 * f * rand(0.7, 1.3))
-    u.floodingRate += 25 * f * rand(0.5, 1.5)
-    u.batteryPercent = Math.max(0, u.batteryPercent - 8 * f * Math.random())
+    u.hullIntegrity = Math.max(0, u.hullIntegrity - 30 * f * rand(0.7, 1.3) * dmgScale)
+    u.floodingRate += 25 * f * rand(0.5, 1.5) * dmgScale
+    u.batteryPercent = Math.max(0, u.batteryPercent - 8 * f * Math.random() * dmgScale)
+  }
+  if (severity > 0.12) {
+    applyCombatSubsystemDamage(store, severity, 'Wasserbombe')
   }
   if (d < 400) {
     store.ui.shake = { at: Date.now(), strength: Math.max(0.15, Math.min(1, 60 / Math.max(10, d))) }

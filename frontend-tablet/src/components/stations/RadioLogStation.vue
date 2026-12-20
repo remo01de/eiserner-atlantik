@@ -1,11 +1,13 @@
 <script setup>
 import { onBeforeUnmount, reactive, ref } from 'vue'
+import { useQuasar } from 'quasar'
 import { useGameStore } from '../../stores/gameStore.js'
 import { sendStatusReport } from '../../engine/AiDirector.js'
 import { formatBrt, formatShortDateTime } from '../../utils/format.js'
 import { HAPTIC } from '../../utils/haptics.js'
 import GramophonePanel from '../radio/GramophonePanel.vue'
 
+const $q = useQuasar()
 const store = useGameStore()
 const decoding = reactive({})
 const timers = new Set()
@@ -51,6 +53,12 @@ function sendReport() {
   HAPTIC.action()
 }
 
+function callRudel() {
+  HAPTIC.action()
+  const res = store.callWolfpack()
+  $q.notify({ message: res.message, color: res.ok ? 'cyan-9' : 'orange-10', icon: res.ok ? 'groups' : 'warning' })
+}
+
 const levelIcon = { info: 'notes', warn: 'warning', alarm: 'campaign', contact: 'visibility', radio: 'settings_input_antenna' }
 </script>
 
@@ -69,10 +77,16 @@ const levelIcon = { info: 'notes', warn: 'warning', alarm: 'campaign', contact: 
         <section class="panel col-radio" :class="{ 'is-active': mobileTab === 'radio' }">
           <div class="panel-title">
             <span>Funkraum · Eingang</span>
-            <button type="button" class="report-btn touch-btn" @click="sendReport">
-              <q-icon name="send" size="16px" />
-              <span>Standortmeldung</span>
-            </button>
+            <div class="row q-gutter-xs">
+              <button type="button" class="report-btn touch-btn" @click="callRudel">
+                <q-icon name="groups" size="16px" />
+                <span>Rudel</span>
+              </button>
+              <button type="button" class="report-btn touch-btn" @click="sendReport">
+                <q-icon name="send" size="16px" />
+                <span>Standortmeldung</span>
+              </button>
+            </div>
           </div>
           <div class="list">
             <div v-if="!store.radioLog.length" class="empty text-muted">Noch kein Funkverkehr.</div>

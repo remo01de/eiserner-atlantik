@@ -1,8 +1,10 @@
 import { defineStore } from 'pinia'
 import { gridLabel } from '../utils/marineGrid.js'
-import { DEPTH, ordersFor, orderKnots, translateOrder } from '../engine/uboatSpecs.js'
+import { DEPTH, freshTubesForBoat, getBoatSpec, getRealism, ordersFor, orderKnots, translateOrder } from '../engine/uboatSpecs.js'
 import { fireTorpedo, floodTube, freshTdcSources, updateTdc } from '../engine/TorpedoSystem.js'
 import { diveDelayForGun, fireDeckGun, freshDeckGun, GUN, manGun, unmanGun } from '../engine/DeckGun.js'
+import { evaluateCampaignProgress, freshCrew, freshSubsystems, rankForBrt } from '../engine/CrewSystem.js'
+import { callWolfpack } from '../engine/WolfpackSystem.js'
 import { createTutorialScenario, freshTutorialState, syncTutorialProgress, TUTORIAL_STEPS } from '../engine/tutorial.js'
 import { PORTS } from '../data/ports.js'
 import { isLand, nearestSeaPoint } from '../data/coastline.js'
@@ -13,14 +15,8 @@ const SAVE_KEY = 'eiserner-atlantik:save:v1'
 const PORT_RADIUS_NM = 12 // so nah muss das Boot an einem Stützpunkt sein, um einzulaufen
 const REFIT_DAYS = 21 // Werftliegezeit zwischen zwei Feindfahrten
 
-function freshTubes() {
-  return [
-    { id: 1, location: 'bow', loaded: true, type: 'G7a', depth: 4, status: 'loaded', readyAtMs: null, reloadAtMs: null },
-    { id: 2, location: 'bow', loaded: true, type: 'G7a', depth: 4, status: 'loaded', readyAtMs: null, reloadAtMs: null },
-    { id: 3, location: 'bow', loaded: true, type: 'G7e', depth: 4, status: 'loaded', readyAtMs: null, reloadAtMs: null },
-    { id: 4, location: 'bow', loaded: true, type: 'G7e', depth: 4, status: 'loaded', readyAtMs: null, reloadAtMs: null },
-    { id: 5, location: 'stern', loaded: true, type: 'G7e', depth: 4, status: 'loaded', readyAtMs: null, reloadAtMs: null },
-  ]
+function freshTubes(boatType = 'VIIC') {
+  return freshTubesForBoat(boatType)
 }
 
 export const TIME_SCALES = [0, 1, 10, 60, 500, 2000]
@@ -31,6 +27,11 @@ export const useGameStore = defineStore('game', {
       patrolNumber: 1,
       captainName: 'KptLt. Remo',
       boatName: 'U-604',
+      boatType: 'VIIC', // 'VIIB' | 'VIIC' | 'IXB'
+      realism: 'standard', // 'einsteiger' | 'standard' | 'realistisch'
+      rankId: 'oltzs',
+      rankTitle: 'Oberleutnant zur See',
+      decorations: [],
       homePort: { name: 'Lorient', lat: 47.74, lon: -3.37 },
       totalSunkBRT: 0,
       worldTimeMs: Date.parse('1941-09-12T04:00:00Z'),
@@ -64,6 +65,9 @@ export const useGameStore = defineStore('game', {
       batteryPercent: 100.0,
       hullIntegrity: 100,
       floodingRate: 0,
+      crew: freshCrew(),
+      subsystems: freshSubsystems(),
+      repairTarget: null,
       waypoints: [], // [{ lat, lon }]
       waypointArrival: 'pause', // 'pause' | 'stop' | 'continue'
       track: [], // gefahrene Kurslinie [{ lat, lon }]
@@ -140,6 +144,7 @@ export const useGameStore = defineStore('game', {
       unreadRadio: 0,
       audioEnabled: true,
       redLight: false, // Gefechts-/Nachtbeleuchtung (Rotlicht in der Zentrale)
+      recordPlaying: false, // Bordgrammophon läuft (hebt Moral der Besatzung)
       backend: 'unknown', // unknown | online | offline
       mapFocus: null, // { lat, lon } -> Karte zentriert darauf
       shake: null, // { at, strength } – Erschütterung durch Wasserbomben
@@ -419,6 +424,15 @@ export const useGameStore = defineStore('game', {
       this.weather.rainIntensity ??= 0
       this.weather.frontPhase ??= 'overcast'
       this.weather.frontLabel ??= 'Bedeckt'
+      this.campaign.boatType ??= 'VIIC'
+      this.campaign.realism ??= 'standard'
+      const r = rankForBrt(this.campaign.totalSunkBRT ?? 0)
+      this.campaign.rankId ??= r.id
+      this.campaign.rankTitle ??= r.title
+      this.campaign.decorations ??= []
+      this.uboat.crew = { ...freshCrew(), ...(this.uboat.crew ?? {}) }
+      this.uboat.subsystems = { ...freshSubsystems(), ...(this.uboat.subsystems ?? {}) }
+      if (this.uboat.repairTarget === undefined) this.uboat.repairTarget = null
       this.tutorial = { ...freshTutorialState(), ...(this.tutorial ?? {}) }
       updateTdc(this)
       // Ältere Spielstände reparieren: Boot an Land ins nächste freie Wasser setzen
@@ -534,14 +548,28 @@ export const useGameStore = defineStore('game', {
       c.homePort = { name: base.name, lat: base.lat, lon: base.lon }
       c.timeScale = 1
       const u = this.uboat
+      const spec = getBoatSpec(c.boatType)
       const spawn = nearestSeaPoint(base.lat - 0.15, base.lon - 0.3)
       Object.assign(u, {
         lat: spawn.lat, lon: spawn.lon, heading: 260, targetHeading: 260,
         speedKnots: 0, targetSpeedKnots: 0, telegraph: 'stop', depthMeters: 0, targetDepthMeters: 0,
         periscopeRaised: false, dieselPercent: 100, batteryPercent: 100, hullIntegrity: 100, floodingRate: 0,
-        waypoints: [], track: [], lastTrackMs: Number.MIN_SAFE_INTEGER, tubes: freshTubes(), reserveTorpedoes: 9,
+        subsystems: freshSubsystems(), repairTarget: null,
+        waypoints: [], track: [], lastTrackMs: Number.MIN_SAFE_INTEGER,
+        tubes: freshTubes(c.boatType), reserveTorpedoes: spec.reserveTorpedoes,
         deckGun: freshDeckGun(), diveDelayUntilMs: null,
       })
+      // Besatzung erholt sich während der Werftliegezeit und behält ihre Erfahrung
+      if (u.crew) {
+        for (const d of Object.values(u.crew)) {
+          d.injured = 0
+          d.fatigue = 0
+          d.morale = Math.max(d.morale, 90)
+          d.watchMode = 'normal'
+          d._healProgress = 0
+        }
+      }
+      evaluateCampaignProgress(this)
       u.tdc.hasData = false
       u.tdc.targetName = null
       u.tdc.sources = freshTdcSources()
@@ -558,13 +586,46 @@ export const useGameStore = defineStore('game', {
       this.addLog(`${c.boatName} läuft zur ${c.patrolNumber}. Feindfahrt aus ${base.name} aus.`)
       this.$audio?.voice?.('new_patrol', { priority: 0 })
     },
-    newGame() {
+    newGame({ boatType, realism } = {}) {
       const { audioEnabled, redLight, backend } = this.ui
+      const nextBoat = boatType ?? this.campaign.boatType ?? 'VIIC'
+      const nextRealism = realism ?? this.campaign.realism ?? 'standard'
       this.$reset()
       this.ui.audioEnabled = audioEnabled
       this.ui.redLight = redLight
       this.ui.backend = backend
+      this.applyBoatType(nextBoat)
+      this.campaign.realism = getRealism(nextRealism).id
       // Der AiDirector initialisiert Konvois & Befehle beim nächsten Tick.
+    },
+    applyBoatType(typeId) {
+      const spec = getBoatSpec(typeId)
+      this.campaign.boatType = spec.id
+      this.campaign.boatName = spec.defaultNames[0]
+      this.uboat.tubes = freshTubes(spec.id)
+      this.uboat.reserveTorpedoes = spec.reserveTorpedoes
+      this.uboat.tdc.selectedTube = 1
+      updateTdc(this)
+    },
+    setRealism(id) {
+      const r = getRealism(id)
+      this.campaign.realism = r.id
+      this.addLog(`Realismusgrad auf „${r.label}“ gestellt.`)
+    },
+    setWatchMode(deptId, mode) {
+      const d = this.uboat.crew?.[deptId]
+      if (!d || !['rest', 'normal', 'battle'].includes(mode)) return
+      d.watchMode = mode
+    },
+    setRepairTarget(targetId) {
+      this.uboat.repairTarget = targetId || null
+      if (targetId === 'hull') this.addLog('Leckwehr: Druckkörper & Lenzpumpen priorisiert.')
+      else if (targetId && this.uboat.subsystems?.[targetId]) {
+        this.addLog(`Reparaturtrupp angesetzt auf: ${this.uboat.subsystems[targetId].name}.`)
+      }
+    },
+    callWolfpack(convoyId = null) {
+      return callWolfpack(this, convoyId)
     },
     startTutorial() {
       this.newGame()

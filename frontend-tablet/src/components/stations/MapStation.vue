@@ -7,7 +7,7 @@ import { bearingDeg, distanceNm, interceptSolution } from '../../utils/geo.js'
 import { gridLabel } from '../../utils/marineGrid.js'
 import { contactIcon, formatContactLine, formatCourse, formatDuration, formatLatLon, formatShortDateTime, formatTime } from '../../utils/format.js'
 import { tdcPreviewTracks } from '../../engine/TorpedoSystem.js'
-import { DEPTH, ordersFor } from '../../engine/uboatSpecs.js'
+import { DEPTH, getRealism, ordersFor } from '../../engine/uboatSpecs.js'
 import { HAPTIC } from '../../utils/haptics.js'
 
 const emit = defineEmits(['open-helm'])
@@ -104,6 +104,10 @@ function frame() {
     uboat: store.uboat,
     env: store.environment,
     contacts: store.contacts,
+    liveConvoys: getRealism(store.campaign.realism).mapLiveConvoys
+      ? store.entities.filter((e) => e.kind === 'convoy')
+      : null,
+    wolfpack: store.entities.filter((e) => e.kind === 'wolfpack'),
     hydrophoneBearings: store.hydrophoneBearings,
     tdcPreview: tdcPreviewTracks(store),
     torpedoes: store.entities.filter((e) => e.kind === 'torpedo'),

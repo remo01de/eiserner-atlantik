@@ -7,7 +7,7 @@ import { tdcAutoFill, tdcTakeOptics } from '../../engine/TorpedoSystem.js'
 import { stadimeterRange } from '../../utils/ballistics.js'
 import { normalize180, normalize360 } from '../../utils/geo.js'
 import { formatCourse } from '../../utils/format.js'
-import { DEPTH } from '../../engine/uboatSpecs.js'
+import { DEPTH, getRealism } from '../../engine/uboatSpecs.js'
 import { estimateRange, GUN } from '../../engine/DeckGun.js'
 
 const props = defineProps({
@@ -280,10 +280,13 @@ function sendToTdc() {
   store.addLog(`TVhRe: Peilung ${formatCourse(trueBearing.value)}${useStadi ? `, Entfernung ${Math.round(stadiRange.value)} m` : ''} übernommen.`)
 }
 
+const autoFillAllowed = computed(() => getRealism(store.campaign.realism).tdcAutoFill)
+
 function autoFill() {
   if (!target.value) return
-  tdcAutoFill(store, target.value)
-  store.addLog(`TVhRe: Zieldaten für ${ident.value.type} eingestellt (Hilfe).`)
+  if (tdcAutoFill(store, target.value)) {
+    store.addLog(`TVhRe: Zieldaten für ${ident.value.type} eingestellt (Hilfe).`)
+  }
 }
 
 function onKey(ev) {
@@ -549,7 +552,9 @@ const unavailableText = computed(() => {
         </template>
         <template v-if="optic !== 'gun'">
         <button class="wide accent" title="Enter" @click="sendToTdc">{{ optic === 'periscope' && store.optics.stadimeter ? 'Peilung + Entf.' : 'Peilung' }} → TVhRe ⏎</button>
-        <button class="wide" :disabled="!target" @click="autoFill">Zieldaten automatisch (A)</button>
+        <button class="wide" :disabled="!target || !autoFillAllowed" :title="autoFillAllowed ? 'Taste A' : 'Im Realismusgrad Realistisch deaktiviert'" @click="autoFill">
+          {{ autoFillAllowed ? 'Zieldaten automatisch (A)' : 'Automatik gesperrt (Realistisch)' }}
+        </button>
         <div class="hint">Ziehen / ←→ drehen{{ optic === 'periscope' ? ' · Z Zoom · Rad: Stadimeter' : ' · ↑↓ neigen' }} · Pos1: voraus</div>
         </template>
       </div>
