@@ -1,11 +1,11 @@
 // 2D-Seekarte (HTML5 Canvas, Mercator-Projektion).
 import { LAND_POLYGONS } from '../data/coastline.js'
 import { PORTS } from '../data/ports.js'
-import { DEG, movePosition } from '../utils/geo.js'
+import { DEG, distanceNm, movePosition } from '../utils/geo.js'
 import {
   CELL_LAT, CELL_LON, GRID_BOUNDS, GRID_COLS, GRID_ROWS, SQUARE_CODES, SUB_DIVISIONS, gridToLatLon,
 } from '../utils/marineGrid.js'
-import { formatShortDateTime } from '../utils/format.js'
+import { formatShortDateTime, formatTime } from '../utils/format.js'
 import { HYDROPHONE } from './uboatSpecs.js'
 
 const COLORS = {
@@ -294,10 +294,12 @@ export class MapRenderer {
 
     this.drawRanges(ctx, s)
     this.drawTrack(ctx, s.uboat)
+    this.drawHydrophoneBearings(ctx, s)
     this.drawMarkers(ctx, s)
     this.drawContacts(ctx, s)
+    this.drawTorpedoPreview(ctx, s)
     this.drawTorpedoes(ctx, s)
-    this.drawWaypoints(ctx, s.uboat)
+    this.drawWaypoints(ctx, s.uboat, s.now)
     this.drawOwnBoat(ctx, s.uboat)
     if (s.intercept) this.drawIntercept(ctx, s)
     if (s.ruler) this.drawRuler(ctx, s.ruler, s.uboat)
@@ -349,7 +351,7 @@ export class MapRenderer {
     ctx.setLineDash([])
   }
 
-  drawWaypoints(ctx, u) {
+  drawWaypoints(ctx, u, now) {
     if (!u.waypoints.length) return
     const v = this.view
     const start = v.project(u.lat, u.lon)
@@ -362,9 +364,14 @@ export class MapRenderer {
       ctx.lineTo(p.x, p.y)
     }
     ctx.stroke()
+    const spd = Math.abs(u.speedKnots) > 0.3 ? Math.abs(u.speedKnots) : Math.abs(u.targetSpeedKnots)
+    let cumNm = 0
+    let prev = { lat: u.lat, lon: u.lon }
     ctx.font = `600 10px ${FONT_MONO}`
     ctx.textBaseline = 'middle'
     u.waypoints.forEach((wp, i) => {
+      cumNm += distanceNm(prev.lat, prev.lon, wp.lat, wp.lon)
+      prev = wp
       const p = v.project(wp.lat, wp.lon)
       ctx.fillStyle = '#0b1622'
       ctx.beginPath()
@@ -376,7 +383,80 @@ export class MapRenderer {
       ctx.textAlign = 'center'
       ctx.fillText(String(i + 1), p.x, p.y + 0.5)
       ctx.textAlign = 'left'
+      if (spd > 0.3 && now != null) {
+        const etaMs = now + (cumNm / spd) * 3600000
+        this.label(ctx, `ETA ${formatTime(etaMs)}`, p.x + 10, p.y, COLORS.waypoint, 10)
+      }
     })
+  }
+
+  /** Gespeicherte Horchpeilungen mit Zeitstempel für Kreuzpeilungen. */
+  drawHydrophoneBearings(ctx, s) {
+    const list = s.hydrophoneBearings
+    if (!list?.length) return
+    const v = this.view
+    for (const b of list) {
+      const a = v.project(b.lat, b.lon)
+      const end = movePosition(b.lat, b.lon, b.bearing, HYDROPHONE.rangeNm)
+      const e = v.project(end.lat, end.lon)
+      ctx.strokeStyle = 'rgba(116, 196, 176, 0.55)'
+      ctx.lineWidth = 1.2
+      ctx.setLineDash([7, 4])
+      ctx.beginPath()
+      ctx.moveTo(a.x, a.y)
+      ctx.lineTo(e.x, e.y)
+      ctx.stroke()
+      ctx.setLineDash([])
+      ctx.fillStyle = 'rgba(116, 196, 176, 0.85)'
+      ctx.beginPath()
+      ctx.arc(a.x, a.y, 2.5, 0, Math.PI * 2)
+      ctx.fill()
+      const mid = movePosition(b.lat, b.lon, b.bearing, HYDROPHONE.rangeNm * 0.55)
+      const mp = v.project(mid.lat, mid.lon)
+      this.label(
+        ctx,
+        `${String(Math.round(b.bearing) % 360).padStart(3, '0')}° · ${formatTime(b.timeMs)}`,
+        mp.x + 6,
+        mp.y,
+        'rgba(158, 220, 200, 0.88)',
+        10,
+      )
+    }
+  }
+
+  /** Grafische Vorschau der berechneten Torpedobahn(en) aus dem TVhRe. */
+  drawTorpedoPreview(ctx, s) {
+    const prev = s.tdcPreview
+    if (!prev?.tracks?.length) return
+    const v = this.view
+    const own = v.project(s.uboat.lat, s.uboat.lon)
+    const stroke = !prev.valid
+      ? 'rgba(224, 82, 70, 0.7)'
+      : prev.quality === 'estimated'
+        ? 'rgba(229, 169, 60, 0.78)'
+        : 'rgba(116, 196, 118, 0.85)'
+    ctx.strokeStyle = stroke
+    ctx.lineWidth = 1.4
+    ctx.setLineDash([5, 4])
+    for (const tr of prev.tracks) {
+      const ep = v.project(tr.endLat, tr.endLon)
+      ctx.beginPath()
+      ctx.moveTo(own.x, own.y)
+      ctx.lineTo(ep.x, ep.y)
+      ctx.stroke()
+    }
+    ctx.setLineDash([])
+    if (prev.targetLat != null && prev.targetLon != null) {
+      const tp = v.project(prev.targetLat, prev.targetLon)
+      ctx.strokeStyle = stroke
+      ctx.lineWidth = 1.2
+      ctx.beginPath()
+      ctx.moveTo(tp.x - 5, tp.y)
+      ctx.lineTo(tp.x + 5, tp.y)
+      ctx.moveTo(tp.x, tp.y - 5)
+      ctx.lineTo(tp.x, tp.y + 5)
+      ctx.stroke()
+    }
   }
 
   drawOwnBoat(ctx, u) {
@@ -448,9 +528,22 @@ export class MapRenderer {
       ctx.moveTo(p.x + 6, p.y - 6)
       ctx.lineTo(p.x - 6, p.y + 6)
       ctx.stroke()
-      // Koppelort jetzt (geschätzt)
+      // Koppelort jetzt (geschätzt) mit altersabhängig wachsendem Unsicherheitskreis
       const est = estimateMarkerPosition(mk, s.now)
       const e = v.project(est.lat, est.lon)
+      const ageHours = Math.max(0, (s.now - mk.timeMs) / 3600000)
+      const uncNm = Math.min(90, (mk.errorNm ?? 6) + ageHours * Math.max(1.2, (mk.speed || 6) * 0.22))
+      if (ageHours > 0.25) {
+        this.circleNm(ctx, est.lat, est.lon, uncNm)
+        ctx.fillStyle = 'rgba(239, 68, 68, 0.045)'
+        ctx.fill()
+        ctx.strokeStyle = 'rgba(239, 68, 68, 0.38)'
+        ctx.setLineDash([3, 5])
+        ctx.lineWidth = 1
+        ctx.stroke()
+        ctx.setLineDash([])
+      }
+      ctx.strokeStyle = COLORS.bdu
       ctx.setLineDash([5, 4])
       ctx.lineWidth = 1.2
       ctx.beginPath()
@@ -471,7 +564,7 @@ export class MapRenderer {
       this.label(ctx, `${mk.label} · ${formatShortDateTime(mk.timeMs)}`, p.x + 10, labelY, COLORS.bdu)
       if (sep >= 28) {
         const estY = dy < 0 ? e.y - 12 : e.y + 14
-        this.label(ctx, 'geschätzt', e.x + 8, estY, 'rgba(239,68,68,0.75)', 10)
+        this.label(ctx, `geschätzt (±${Math.round(uncNm)} sm)`, e.x + 8, estY, 'rgba(239,68,68,0.8)', 10)
       }
     }
   }
@@ -497,6 +590,18 @@ export class MapRenderer {
       }
       if (c.lat == null) continue
       const p = v.project(c.lat, c.lon)
+      if (c.lost && c.lastMs != null) {
+        const lostHours = Math.max(0, (s.now - c.lastMs) / 3600000)
+        const uncNm = Math.min(45, 1 + lostHours * Math.max(2, (c.speed || 6) * 0.5))
+        this.circleNm(ctx, c.lat, c.lon, uncNm)
+        ctx.fillStyle = 'rgba(229, 169, 60, 0.04)'
+        ctx.fill()
+        ctx.strokeStyle = 'rgba(229, 169, 60, 0.35)'
+        ctx.setLineDash([3, 4])
+        ctx.lineWidth = 1
+        ctx.stroke()
+        ctx.setLineDash([])
+      }
       const alpha = c.lost ? 0.45 : 1
       ctx.globalAlpha = alpha
       // Kursvektor 1 h (nur wenn das Ziel Fahrt macht)

@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { useGameStore } from '../src/stores/gameStore.js'
 import { GameLoop } from '../src/engine/GameLoop.js'
-import { beamReading } from '../src/engine/acoustics.js'
+import { beamReading, groupAcousticSources } from '../src/engine/acoustics.js'
 import { DEEP_WATER_M, distanceToCoastNm, isLand, KEEL_DRAFT_M, nearestSeaPoint, underKeelClearance, waterDepthMeters } from '../src/data/coastline.js'
 import { CONVOY_ROUTES, INDEPENDENT_ROUTES } from '../src/data/routes.js'
 import { moveEntity, updateUboat } from '../src/engine/PhysicsEngine.js'
@@ -227,11 +227,36 @@ describe('Simulation (headless)', () => {
     expect(store.uboat.track.length).toBeGreaterThanOrEqual(7)
   })
 
-  it('Wegpunkt-Autopilot steuert zum Ziel', () => {
+  it('Wegpunkt-Autopilot steuert zum Ziel und pausiert standardmäßig bei Ankunft (P0)', () => {
+    store.campaign.timeScale = 60
     store.addWaypoint(store.uboat.lat + 0.5, store.uboat.lon) // 30 sm nördlich
     store.setTelegraph('ak')
     loop.advance(3 * HOUR)
     expect(store.uboat.waypoints.length).toBe(0)
+    expect(store.campaign.timeScale).toBe(0)
+  })
+
+  it('Horchfahrt, Konvoi-Gruppierung (H01..) und Heimkurs funktionieren zuverlässig (P1)', () => {
+    store.orderListeningMode()
+    expect(store.uboat.targetDepthMeters).toBe(30)
+    expect(store.uboat.telegraph).toBe('schleich')
+
+    const reg = { next: 1, byId: {} }
+    const groups = groupAcousticSources([
+      { id: 's1', kind: 'merchant', bearing: 210, level: 0.2 },
+      { id: 's2', kind: 'merchant', bearing: 212, level: 0.18 },
+      { id: 's3', kind: 'escort', bearing: 214, level: 0.15 },
+      { id: 's4', kind: 'merchant', bearing: 45, level: 0.1 },
+    ], reg)
+    const convoyGrp = groups.find((g) => g.type === 'convoy')
+    expect(convoyGrp).toBeDefined()
+    expect(convoyGrp.count).toBe(3)
+    expect(convoyGrp.items.map((x) => x.code)).toContain('H01')
+    expect(groups.some((g) => g.type === 'single' && g.item.code === 'H04')).toBe(true)
+
+    expect(store.plotCourseHome()).toBe(true)
+    expect(store.uboat.waypoints.length).toBeGreaterThanOrEqual(1)
+    for (const wp of store.uboat.waypoints) expect(isLand(wp.lat, wp.lon)).toBe(false)
   })
 
   it('Geleitzug mit Bewachern springt nicht zum Nachzügler und zählt Nachzügler nicht doppelt', () => {

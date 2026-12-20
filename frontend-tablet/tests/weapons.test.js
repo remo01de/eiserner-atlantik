@@ -4,7 +4,7 @@ import { useGameStore } from '../src/stores/gameStore.js'
 import { GameLoop } from '../src/engine/GameLoop.js'
 import { movePosition, distanceNm } from '../src/utils/geo.js'
 import { findTargetAtBearing } from '../src/engine/optics.js'
-import { tdcAutoFill, tdcTargetEstimate } from '../src/engine/TorpedoSystem.js'
+import { tdcAutoFill, tdcPreviewTracks, tdcTakeOptics, tdcTargetEstimate } from '../src/engine/TorpedoSystem.js'
 import { shipPose } from '../src/engine/shipPositions.js'
 import { applyShellHit, applyTorpedoHit } from '../src/engine/DamageSystem.js'
 import { acousticSources } from '../src/engine/acoustics.js'
@@ -190,5 +190,48 @@ describe('Waffensystem', () => {
     const t = store.entities.find((e) => e.kind === 'torpedo')
     // Heckrohr: Laufrichtung = Kurs + 180°
     expect(t.targetHeading).toBeCloseTo((store.uboat.heading + 180) % 360, 5)
+  })
+
+  it('Rohrwechsel berechnet Schusswinkel sofort neu – auch während Pause (P0)', () => {
+    setupTarget(store, loop, { rangeM: 2200 })
+    tdcAutoFill(store, findTargetAtBearing(store, 90, 2))
+    store.setTimeScale(0)
+    store.selectTube(1) // G7a (44 kn)
+    const g7aAngle = store.uboat.tdc.solution.gyroAngle
+    store.selectTube(3) // G7e (30 kn)
+    const g7eAngle = store.uboat.tdc.solution.gyroAngle
+    expect(Math.abs(g7eAngle)).toBeGreaterThan(Math.abs(g7aAngle))
+  })
+
+  it('kennzeichnet reine Horchpeilung als Schätzlösung und volle Zielübernahme als bestätigt (P0)', () => {
+    setupTarget(store, loop, { rangeM: 2000 })
+    tdcTakeOptics(store, 90, undefined, { source: 'hydrophone' })
+    expect(store.uboat.tdc.solution.quality).toBe('estimated')
+    expect(store.uboat.tdc.sources.bearing).toBe('hydrophone')
+
+    tdcAutoFill(store, findTargetAtBearing(store, 90, 2))
+    expect(store.uboat.tdc.solution.quality).toBe('confirmed')
+    expect(store.uboat.tdc.sources.range).toBe('auto')
+  })
+
+  it('Fächerschuss feuert mehrere klare Bugrohre mit Streuwinkel und liefert Bahn-Vorschau (P1)', () => {
+    setupTarget(store, loop, { rangeM: 2000 })
+    tdcAutoFill(store, findTargetAtBearing(store, 90, 2))
+    store.floodAllTubes()
+    loop.advance(25)
+    store.selectTube(1)
+    store.setSalvo(3, 2)
+    const preview = tdcPreviewTracks(store)
+    expect(preview.tracks.length).toBe(3)
+    const baseAim = store.uboat.tdc.solution.aimBearing
+    const res = store.fireTorpedo()
+    expect(res.ok).toBe(true)
+    expect(res.launched).toBe(3)
+    const torpedoes = store.entities.filter((e) => e.kind === 'torpedo')
+    expect(torpedoes.length).toBe(3)
+    const offsets = torpedoes.map((t) => ((t.targetHeading - baseAim + 540) % 360) - 180).sort((a, b) => a - b)
+    expect(offsets[0]).toBeCloseTo(-2, 3)
+    expect(offsets[1]).toBeCloseTo(0, 3)
+    expect(offsets[2]).toBeCloseTo(2, 3)
   })
 })

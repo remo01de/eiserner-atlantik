@@ -200,7 +200,11 @@ function sendToTdc() {
   if (!available.value || optic.value === 'gun') return
   const useStadi = optic.value === 'periscope' && store.optics.stadimeter
   // Ohne Stadimeter bleibt die am Rechner eingestellte Entfernung erhalten
-  tdcTakeOptics(store, trueBearing.value, useStadi ? stadiRange.value : undefined)
+  tdcTakeOptics(store, trueBearing.value, useStadi ? stadiRange.value : undefined, {
+    source: 'optic',
+    rangeSource: 'stadimeter',
+    targetName: ident.value?.type ?? null,
+  })
   store.addLog(`TVhRe: Peilung ${formatCourse(trueBearing.value)}${useStadi ? `, Entfernung ${Math.round(stadiRange.value)} m` : ''} übernommen.`)
 }
 
@@ -211,7 +215,17 @@ function autoFill() {
 }
 
 function onKey(ev) {
-  if (ev.target instanceof HTMLInputElement) return
+  const el = ev.target
+  if (
+    el instanceof HTMLInputElement ||
+    el instanceof HTMLTextAreaElement ||
+    el instanceof HTMLSelectElement ||
+    el instanceof HTMLButtonElement ||
+    el?.isContentEditable ||
+    el?.closest?.('.tdc, [role="slider"], button, input, textarea, select')
+  ) {
+    return
+  }
   const fast = ev.shiftKey ? 5 : 1
   switch (ev.key) {
     case 'ArrowLeft': turn(-0.5 * fast * (fov.value / 10)); ev.preventDefault(); break

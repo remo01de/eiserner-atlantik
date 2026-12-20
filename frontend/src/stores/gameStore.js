@@ -1,11 +1,11 @@
 import { defineStore } from 'pinia'
 import { gridLabel } from '../utils/marineGrid.js'
 import { DEPTH, ordersFor, orderKnots, translateOrder } from '../engine/uboatSpecs.js'
-import { fireTorpedo, floodTube } from '../engine/TorpedoSystem.js'
+import { fireTorpedo, floodTube, freshTdcSources, updateTdc } from '../engine/TorpedoSystem.js'
 import { diveDelayForGun, fireDeckGun, freshDeckGun, GUN, manGun, unmanGun } from '../engine/DeckGun.js'
 import { PORTS } from '../data/ports.js'
 import { isLand, nearestSeaPoint } from '../data/coastline.js'
-import { distanceNm } from '../utils/geo.js'
+import { bearingDeg, distanceNm, movePosition } from '../utils/geo.js'
 import { api } from '../services/api.js'
 
 const SAVE_KEY = 'eiserner-atlantik:save:v1'
@@ -60,6 +60,7 @@ export const useGameStore = defineStore('game', {
       hullIntegrity: 100,
       floodingRate: 0,
       waypoints: [], // [{ lat, lon }]
+      waypointArrival: 'pause', // 'pause' | 'stop' | 'continue'
       track: [], // gefahrene Kurslinie [{ lat, lon }]
       lastTrackMs: Number.MIN_SAFE_INTEGER, // Spielzeit 1941 ist negativ (vor 1970) – 0 läge in der Zukunft
       // status: loaded (nicht bewässert) | flooding | ready | empty | reloading
@@ -69,27 +70,34 @@ export const useGameStore = defineStore('game', {
       diveDelayUntilMs: null, // Tauchen wartet, bis die Geschützbedienung eingestiegen ist
       tdc: {
         selectedTube: 1,
+        targetName: null,
         targetBearing: 0,
         targetCourse: 90,
         targetSpeedKnots: 9,
         targetRangeMeters: 1800,
         calculatedGyroAngle: 0,
+        sources: freshTdcSources(),
+        salvoCount: 1,
+        salvoSpreadDeg: 2,
         // Koppelrechnung: Zielort zum Eingabezeitpunkt, von dort mit Kurs/Fahrt fortgeschrieben
         hasData: false,
         anchorLat: 0,
         anchorLon: 0,
         inputTimeMs: 0,
-        solution: null, // { valid, reason, aob, gyroAngle, aimBearing, runTimeSeconds, runDistanceMeters }
+        solution: null, // { valid, quality, reason, aob, gyroAngle, aimBearing, runTimeSeconds, runDistanceMeters, maxRangeMeters }
       },
     },
     entities: [], // Aktive Schiffe (Konvois, Eskorten, Einzelfahrer) & laufende Torpedos
     contacts: [], // Sensor-Kontakte: { entityId, source, lat, lon, course, speed, bearing, firstMs, lastMs, lost }
+    hydrophoneBearings: [], // Gespeicherte Horchpeilungen auf der Karte: { id, lat, lon, bearing, timeMs, label }
+    hydrophoneIds: { next: 1, byId: {} }, // Stabile H01/H02-Kennungen im Horchraum
     radioLog: [], // BdU-Befehle & eigene Statusberichte
     sunkLog: [], // Versenkte Schiffe: { id, name, type, brt, timestamp, grid }
     logbook: [], // Kriegstagebuch: { id, timeMs, text, level }
     optics: {
       bridgeYaw: 0, // Blickrichtung relativ zum Bug (°)
       periscopeYaw: 0,
+      hydrophoneYaw: 0, // GHG-Horchrichtung relativ zum Bug (°) – bleibt über Stationswechsel erhalten
       periscopeZoom: 'low', // low = 1,5x | high = 6x
       periscopeExtension: 0.7, // 0 … 1 (Sehrohr-Höhenregler)
       binoculars: false,
@@ -198,6 +206,87 @@ export const useGameStore = defineStore('game', {
     clearWaypoints() {
       this.uboat.waypoints = []
     },
+    setWaypointArrival(mode) {
+      if (['pause', 'stop', 'continue'].includes(mode)) this.uboat.waypointArrival = mode
+    },
+    /** Plant eine sichere Seeroute zurück zum eigenen Stützpunkt. */
+    plotCourseHome() {
+      const home = this.campaign.homePort
+      if (!home) return false
+      const seaGoal = isLand(home.lat, home.lon) ? nearestSeaPoint(home.lat, home.lon) : { lat: home.lat, lon: home.lon }
+      const legClear = (a, b) => {
+        const dist = distanceNm(a.lat, a.lon, b.lat, b.lon)
+        const steps = Math.max(2, Math.ceil(dist / 6))
+        const brg = bearingDeg(a.lat, a.lon, b.lat, b.lon)
+        for (let i = 1; i < steps; i++) {
+          const p = movePosition(a.lat, a.lon, brg, (dist * i) / steps)
+          if (isLand(p.lat, p.lon)) return false
+        }
+        return true
+      }
+      const start = { lat: this.uboat.lat, lon: this.uboat.lon }
+      let route = []
+      if (!legClear(start, seaGoal)) {
+        // Kurze BFS-Pfadsuche über Tiefsee-Knoten (West-Irland, Biskaya, Nordkanal, Norwegische See)
+        const pivots = [
+          { lat: 49.4, lon: -10.5 },
+          { lat: 47.4, lon: -6.0 },
+          { lat: 57.5, lon: -10.5 },
+          { lat: 60.5, lon: 1.5 },
+        ].filter((p) => !isLand(p.lat, p.lon))
+        const queue = [[start, []]]
+        const visited = new Set()
+        let found = null
+        while (queue.length && !found) {
+          const [cur, path] = queue.shift()
+          if (path.length > 0 && legClear(cur, seaGoal)) {
+            found = path
+            break
+          }
+          if (path.length >= 3) continue
+          for (let i = 0; i < pivots.length; i++) {
+            if (visited.has(i)) continue
+            if (legClear(cur, pivots[i])) {
+              visited.add(i)
+              queue.push([pivots[i], [...path, pivots[i]]])
+            }
+          }
+        }
+        if (found) route = found
+      }
+      route.push(seaGoal)
+      this.uboat.waypoints = route
+      this.addLog(`Heimkurs auf ${home.name} abgesetzt (${route.length} Wegpunkt${route.length > 1 ? 'e' : ''}).`)
+      return true
+    },
+    /** Speichert eine Horchpeilung mit Zeitstempel als Linie auf der Seekarte. */
+    addHydrophoneBearing(bearing, label = 'Horchpeilung') {
+      const entry = {
+        id: this.nextId('hb'),
+        lat: this.uboat.lat,
+        lon: this.uboat.lon,
+        bearing: ((bearing % 360) + 360) % 360,
+        timeMs: this.campaign.worldTimeMs,
+        label,
+      }
+      this.hydrophoneBearings.unshift(entry)
+      if (this.hydrophoneBearings.length > 12) this.hydrophoneBearings.length = 12
+      return entry
+    },
+    clearHydrophoneBearings() {
+      this.hydrophoneBearings = []
+    },
+    /** Befehl „Horchfahrt“: auf 30 m gehen und Schleichfahrt (≤ 5 kn) für das GHG einlegen. */
+    orderListeningMode() {
+      if (this.uboat.depthMeters < 20 || this.uboat.targetDepthMeters < 20) {
+        this.orderDepth(30)
+      }
+      this.setTelegraph('schleich')
+      this.addLog('Horchfahrt befohlen: Tiefe 30 m, Schleichfahrt (2,5 kn).')
+      if (this.uboat.depthMeters <= DEPTH.surfaceMax) {
+        this.$audio?.voice?.('periscope_depth', { priority: 1 })
+      }
+    },
 
     // --- Tiefe ------------------------------------------------------------
     orderDepth(meters, mode = 'normal') {
@@ -240,8 +329,8 @@ export const useGameStore = defineStore('game', {
       if (this.uboat.periscopeRaised) this.$audio?.voice?.('periscope_up', { priority: 0 })
       return true
     },
-    fireTorpedo() {
-      return fireTorpedo(this)
+    fireTorpedo(opts) {
+      return fireTorpedo(this, opts)
     },
     floodTube(id) {
       return floodTube(this, id)
@@ -251,6 +340,12 @@ export const useGameStore = defineStore('game', {
     },
     selectTube(id) {
       this.uboat.tdc.selectedTube = id
+      updateTdc(this)
+    },
+    setSalvo(count, spreadDeg) {
+      if (count != null) this.uboat.tdc.salvoCount = Math.max(1, Math.min(4, Math.round(count)))
+      if (spreadDeg != null) this.uboat.tdc.salvoSpreadDeg = Math.max(0.5, Math.min(6, Number(spreadDeg)))
+      updateTdc(this)
     },
     manDeckGun() {
       return manGun(this)
@@ -306,6 +401,15 @@ export const useGameStore = defineStore('game', {
       // Ältere Spielstände (vor M3) ohne Rohrstatus nachrüsten
       for (const t of this.uboat.tubes) if (!t.status) t.status = t.loaded ? 'loaded' : 'empty'
       this.uboat.deckGun ??= freshDeckGun()
+      this.uboat.waypointArrival ??= 'pause'
+      this.uboat.tdc.sources ??= freshTdcSources()
+      if (this.uboat.tdc.targetName === undefined) this.uboat.tdc.targetName = null
+      this.uboat.tdc.salvoCount ??= 1
+      this.uboat.tdc.salvoSpreadDeg ??= 2
+      this.optics.hydrophoneYaw ??= 0
+      this.hydrophoneBearings ??= []
+      this.hydrophoneIds ??= { next: 1, byId: {} }
+      updateTdc(this)
       // Ältere Spielstände reparieren: Boot an Land ins nächste freie Wasser setzen
       if (isLand(this.uboat.lat, this.uboat.lon)) {
         const sea = nearestSeaPoint(this.uboat.lat, this.uboat.lon)
@@ -428,10 +532,14 @@ export const useGameStore = defineStore('game', {
         deckGun: freshDeckGun(), diveDelayUntilMs: null,
       })
       u.tdc.hasData = false
+      u.tdc.targetName = null
+      u.tdc.sources = freshTdcSources()
       u.tdc.solution = null
       // Lage nach drei Wochen Werftzeit: neues Geleitzug-Lagebild, neuer Operationsbefehl
       this.entities = []
       this.contacts = []
+      this.hydrophoneBearings = []
+      this.hydrophoneIds = { next: 1, byId: {} }
       this.radioLog = []
       this.director.initialized = false
       this.director.lastTransmission = null

@@ -5,7 +5,8 @@ import { MapRenderer, MapView, estimateMarkerPosition } from '../../engine/MapRe
 import { isLand } from '../../data/coastline.js'
 import { bearingDeg, distanceNm, interceptSolution } from '../../utils/geo.js'
 import { gridLabel } from '../../utils/marineGrid.js'
-import { contactIcon, formatContactLine, formatCourse, formatDuration, formatLatLon, formatShortDateTime } from '../../utils/format.js'
+import { contactIcon, formatContactLine, formatCourse, formatDuration, formatLatLon, formatShortDateTime, formatTime } from '../../utils/format.js'
+import { tdcPreviewTracks } from '../../engine/TorpedoSystem.js'
 import { DEPTH, ordersFor } from '../../engine/uboatSpecs.js'
 import Compass from '../hud/Compass.vue'
 import DepthGauge from '../hud/DepthGauge.vue'
@@ -105,6 +106,8 @@ function frame() {
     uboat: store.uboat,
     env: store.environment,
     contacts: store.contacts,
+    hydrophoneBearings: store.hydrophoneBearings,
+    tdcPreview: tdcPreviewTracks(store),
     torpedoes: store.entities.filter((e) => e.kind === 'torpedo'),
     markers: store.visibleMarkers,
     now: store.campaign.worldTimeMs,
@@ -286,6 +289,31 @@ function focusContact(c) {
 }
 
 const submergedHint = computed(() => store.uboat.depthMeters > DEPTH.periscopeMax && !store.environment.hydrophoneActive)
+
+const waypointRows = computed(() => {
+  const u = store.uboat
+  const spd = Math.abs(u.speedKnots) > 0.3 ? Math.abs(u.speedKnots) : Math.abs(u.targetSpeedKnots)
+  let prev = { lat: u.lat, lon: u.lon }
+  let cumNm = 0
+  return u.waypoints.map((wp, i) => {
+    cumNm += distanceNm(prev.lat, prev.lon, wp.lat, wp.lon)
+    prev = wp
+    const hours = spd > 0.3 ? cumNm / spd : null
+    return {
+      index: i + 1,
+      grid: gridLabel(wp.lat, wp.lon),
+      distNm: cumNm,
+      etaClock: hours != null ? formatTime(store.campaign.worldTimeMs + hours * 3600000) : null,
+      etaDur: hours != null ? formatDuration(hours) : null,
+    }
+  })
+})
+
+const arrivalModes = [
+  { id: 'pause', label: 'Pause' },
+  { id: 'stop', label: 'Stopp' },
+  { id: 'continue', label: 'Weiter' },
+]
 </script>
 
 <template>
@@ -380,16 +408,35 @@ const submergedHint = computed(() => store.uboat.depthMeters > DEPTH.periscopeMa
         <div class="panel-title">
           <span>Koppelwegpunkte ({{ store.uboat.waypoints.length }})</span>
           <span>
+            <q-btn flat dense size="xs" icon="home" color="cyan-4" aria-label="Heimkurs zur Basis" @click="store.plotCourseHome()"><q-tooltip>Heimkurs nach {{ store.campaign.homePort.name }}</q-tooltip></q-btn>
             <q-btn flat dense size="xs" icon="undo" aria-label="Letzten Wegpunkt löschen" :disable="!store.uboat.waypoints.length" @click="store.removeLastWaypoint()"><q-tooltip>Letzten löschen</q-tooltip></q-btn>
             <q-btn flat dense size="xs" icon="delete_sweep" aria-label="Alle Wegpunkte löschen" :disable="!store.uboat.waypoints.length" @click="store.clearWaypoints()"><q-tooltip>Alle löschen</q-tooltip></q-btn>
           </span>
         </div>
         <div class="pad small">
-          <div v-if="!store.uboat.waypoints.length" class="text-muted">Keine Wegpunkte – Steuerung per Kreiselkompass.</div>
-          <div v-for="(wp, i) in store.uboat.waypoints" :key="i" class="wp-row">
-            <span class="text-amber">{{ i + 1 }}</span>
-            <span>{{ gridLabel(wp.lat, wp.lon) }}</span>
-            <span class="text-muted mono">{{ distanceNm(store.uboat.lat, store.uboat.lon, wp.lat, wp.lon).toFixed(0) }} sm</span>
+          <div class="arrival-row" role="group" aria-label="Verhalten am letzten Wegpunkt">
+            <span class="label">Ankunft</span>
+            <div class="arrival-btns">
+              <button
+                v-for="m in arrivalModes"
+                :key="m.id"
+                type="button"
+                :aria-pressed="(store.uboat.waypointArrival ?? 'pause') === m.id"
+                @click="store.setWaypointArrival(m.id)"
+              >{{ m.label }}</button>
+            </div>
+          </div>
+          <div v-if="!waypointRows.length" class="text-muted">Keine Wegpunkte – Steuerung per Kreiselkompass.</div>
+          <div v-for="wp in waypointRows" :key="wp.index" class="wp-row">
+            <span class="text-amber">{{ wp.index }}</span>
+            <span>{{ wp.grid }}</span>
+            <span class="text-muted mono">
+              {{ wp.distNm.toFixed(0) }} sm<template v-if="wp.etaClock"> · {{ wp.etaClock }}</template>
+            </span>
+          </div>
+          <div v-if="store.hydrophoneBearings.length" class="hb-row">
+            <span class="text-muted">{{ store.hydrophoneBearings.length }} Horchpeilung(en) auf Karte</span>
+            <q-btn flat dense size="xs" icon="clear" color="cyan-4" label="Löschen" @click="store.clearHydrophoneBearings()" />
           </div>
         </div>
       </section>
@@ -455,6 +502,17 @@ canvas { display: block; cursor: crosshair; touch-action: none; }
 }
 .pad { padding: 10px 12px; }
 .wp-row { display: grid; grid-template-columns: 18px 1fr auto; gap: 6px; padding: 2px 0; }
+.arrival-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+.arrival-btns { display: flex; gap: 3px; }
+.arrival-btns button {
+  font-family: var(--font-label); font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em;
+  padding: 2px 7px; background: var(--bg-deep); color: var(--muted); border: 1px solid var(--line); border-radius: 2px; cursor: pointer;
+}
+.arrival-btns button[aria-pressed="true"] {
+  background: linear-gradient(180deg var(--in-oklab), var(--brass-bright), var(--brass));
+  color: #141008; border-color: var(--brass-bright);
+}
+.hb-row { display: flex; align-items: center; justify-content: space-between; margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line); font-size: 11px; }
 .contact-row { padding: 4px 0; border-bottom: 1px solid var(--line); cursor: pointer; }
 .contact-row:last-child { border-bottom: none; }
 .contact-row:hover strong { color: var(--amber); }

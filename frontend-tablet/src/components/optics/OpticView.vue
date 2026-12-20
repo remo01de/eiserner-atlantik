@@ -250,7 +250,11 @@ function toggleZoom() {
 function sendToTdc() {
   if (!available.value || optic.value === 'gun') return
   const useStadi = optic.value === 'periscope' && store.optics.stadimeter
-  tdcTakeOptics(store, trueBearing.value, useStadi ? stadiRange.value : undefined)
+  tdcTakeOptics(store, trueBearing.value, useStadi ? stadiRange.value : undefined, {
+    source: 'optic',
+    rangeSource: 'stadimeter',
+    targetName: ident.value?.type ?? null,
+  })
   store.addLog(`TVhRe: Peilung ${formatCourse(trueBearing.value)}${useStadi ? `, Entfernung ${Math.round(stadiRange.value)} m` : ''} übernommen.`)
   HAPTIC.action()
 }

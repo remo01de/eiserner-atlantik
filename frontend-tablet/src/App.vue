@@ -193,7 +193,7 @@ watch([gameOver, patrolSummary, menuOpen, leaderboardOpen, manualOpen], ([over, 
   <div class="app" :class="{ shaking }">
     <TopStatusBar @menu="menuOpen = true" @end-patrol="endPatrol" />
     <main class="station">
-      <KeepAlive include="MapStation">
+      <KeepAlive :include="['MapStation', 'HydrophoneStation']">
         <component :is="current" @open-helm="helmOpen = true" />
       </KeepAlive>
       <div class="zentrale-frame" :class="{ redlight: redLightActive }" aria-hidden="true" />

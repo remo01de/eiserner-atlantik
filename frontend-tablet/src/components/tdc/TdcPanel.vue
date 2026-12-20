@@ -1,5 +1,5 @@
 <script setup>
-import { computed } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useGameStore } from '../../stores/gameStore.js'
 import RotaryDial from './RotaryDial.vue'
 import { tdcClear, tdcSetValue, tubeName } from '../../engine/TorpedoSystem.js'
@@ -12,10 +12,49 @@ const store = useGameStore()
 const tdc = computed(() => store.uboat.tdc)
 const sol = computed(() => tdc.value.solution)
 const tube = computed(() => store.uboat.tubes.find((t) => t.id === tdc.value.selectedTube))
+const tubeSpec = computed(() => (tube.value ? TORPEDO_SPECS[tube.value.type] : null))
 
 const course = computed({ get: () => tdc.value.targetCourse, set: (v) => tdcSetValue(store, 'targetCourse', v) })
 const speed = computed({ get: () => tdc.value.targetSpeedKnots, set: (v) => tdcSetValue(store, 'targetSpeedKnots', v) })
 const range = computed({ get: () => tdc.value.targetRangeMeters, set: (v) => tdcSetValue(store, 'targetRangeMeters', v) })
+
+const SOURCE_LABELS = {
+  none: '–',
+  default: 'Vorgabe',
+  optic: 'Gemessen (Optik)',
+  hydrophone: 'Horchpeilung',
+  stadimeter: 'Stadimeter',
+  auto: 'Ermittelt',
+  manual: 'Manuell',
+}
+const sourceText = (k) => SOURCE_LABELS[k] ?? '–'
+const sourceCls = (k) => (k === 'default' || k === 'none' ? 'src-warn' : k === 'hydrophone' ? 'src-hydro' : 'src-ok')
+
+const readySameSide = computed(() => {
+  if (!tube.value) return 0
+  return store.uboat.tubes.filter((t) => t.status === 'ready' && t.location === tube.value.location).length
+})
+const effectiveSalvo = computed(() => {
+  if (!tube.value || tube.value.location === 'stern') return 1
+  return Math.max(1, Math.min(tdc.value.salvoCount ?? 1, readySameSide.value || 1))
+})
+
+const solStatus = computed(() => {
+  if (!tdc.value.hasData || !sol.value) return { text: 'keine Daten', cls: '' }
+  if (!sol.value.valid) return { text: sol.value.reason?.includes('Reichweite') ? 'Außer Reichweite' : 'keine Lösung', cls: 'bad' }
+  if (sol.value.quality === 'estimated') return { text: 'Schätzlösung', cls: 'warn' }
+  return { text: 'Lösung klar', cls: 'ok' }
+})
+
+const confirmBlind = ref(false)
+let confirmTimer = null
+function resetConfirm() {
+  confirmBlind.value = false
+  clearTimeout(confirmTimer)
+  confirmTimer = null
+}
+watch(() => [sol.value?.valid, tdc.value.selectedTube], resetConfirm)
+onBeforeUnmount(resetConfirm)
 
 const aobText = computed(() => {
   if (!sol.value) return '–'
@@ -57,8 +96,17 @@ const running = computed(() =>
 const canFire = computed(() => tube.value?.status === 'ready' && store.uboat.depthMeters <= 15)
 
 function fire() {
+  if (!canFire.value) return
+  if (!sol.value?.valid && !confirmBlind.value) {
+    confirmBlind.value = true
+    HAPTIC.alarm()
+    clearTimeout(confirmTimer)
+    confirmTimer = setTimeout(resetConfirm, 4500)
+    return
+  }
+  resetConfirm()
+  HAPTIC.tap()
   store.fireTorpedo()
-  HAPTIC.fire()
 }
 </script>
 
@@ -66,9 +114,7 @@ function fire() {
   <div class="tdc">
     <div class="panel-title">
       <span>TVhRe · Vorhaltrechner</span>
-      <span class="sol-lamp" :class="{ ok: sol?.valid, bad: sol && !sol.valid }">
-        {{ !tdc.hasData ? 'keine Daten' : sol?.valid ? 'Lösung klar' : 'keine Lösung' }}
-      </span>
+      <span class="sol-lamp" :class="solStatus.cls">{{ solStatus.text }}</span>
     </div>
 
     <div class="section readouts">
@@ -77,8 +123,46 @@ function fire() {
       <div><span class="label">Lage</span><span class="mono">{{ aobText }}</span></div>
       <div><span class="label">Schusswinkel</span><span class="mono text-amber">{{ sol ? (sol.gyroAngle >= 0 ? '+' : '') + sol.gyroAngle.toFixed(1) + '°' : '–' }}</span></div>
       <div><span class="label">Laufzeit</span><span class="mono">{{ sol?.valid ? Math.round(sol.runTimeSeconds) + ' s' : '–' }}</span></div>
-      <div><span class="label">Laufstrecke</span><span class="mono">{{ sol?.valid ? Math.round(sol.runDistanceMeters).toLocaleString('de-DE') + ' m' : '–' }}</span></div>
+      <div>
+        <span class="label">Laufstrecke</span>
+        <span class="mono" :class="sol && !sol.valid && sol.reason?.includes('Reichweite') ? 'text-red' : ''">
+          {{ sol?.valid ? Math.round(sol.runDistanceMeters).toLocaleString('de-DE') : '–' }}
+          <small class="text-muted"> / {{ tubeSpec ? tubeSpec.rangeMeters.toLocaleString('de-DE') : '–' }} m</small>
+        </span>
+      </div>
       <div v-if="sol && !sol.valid" class="reason text-red">{{ sol.reason }}</div>
+      <div v-else-if="sol?.quality === 'estimated'" class="reason text-amber">
+        Achtung: Mindestens ein Zielwert beruht auf Vorgabe/Horchpeilung – Daten prüfen.
+      </div>
+    </div>
+
+    <div v-if="tdc.hasData" class="section sources">
+      <table class="src-table" aria-label="Datenqualität und Herkunft">
+        <tbody>
+          <tr>
+            <td class="label">Ziel</td>
+            <td class="mono">{{ tdc.targetName ?? 'Unbekannt' }}</td>
+            <td :class="tdc.targetName ? 'src-ok' : 'src-warn'">{{ tdc.sources?.bearing === 'hydrophone' ? 'Horchkontakt' : tdc.targetName ? 'Optisch' : 'Offen' }}</td>
+          </tr>
+          <tr>
+            <td class="label">Peilung</td>
+            <td class="mono">{{ formatCourse(tdc.targetBearing) }}</td>
+            <td :class="sourceCls(tdc.sources?.bearing)">{{ sourceText(tdc.sources?.bearing) }}</td>
+          </tr>
+          <tr>
+            <td class="label">Entfernung</td>
+            <td class="mono">{{ Math.round(tdc.targetRangeMeters).toLocaleString('de-DE') }} m</td>
+            <td :class="sourceCls(tdc.sources?.range)">{{ sourceText(tdc.sources?.range) }}</td>
+          </tr>
+          <tr>
+            <td class="label">Fahrt / Kurs</td>
+            <td class="mono">{{ tdc.targetSpeedKnots.toFixed(1) }} kn · {{ formatCourse(tdc.targetCourse) }}</td>
+            <td :class="sourceCls(tdc.sources?.speed === 'default' || tdc.sources?.course === 'default' ? 'default' : tdc.sources?.speed)">
+              {{ tdc.sources?.speed === tdc.sources?.course ? sourceText(tdc.sources?.speed) : `${sourceText(tdc.sources?.speed)} / ${sourceText(tdc.sources?.course)}` }}
+            </td>
+          </tr>
+        </tbody>
+      </table>
     </div>
 
     <div class="section dials">
@@ -130,9 +214,50 @@ function fire() {
       <div class="lamp-legend"><i class="green on" /> Bereit <i class="amber on" /> Flutet <i class="red on" /> Leer</div>
     </div>
 
+    <div class="section salvo">
+      <div class="salvo-row">
+        <span class="label">Fächer</span>
+        <div class="salvo-btns" role="group" aria-label="Torpedoanzahl">
+          <button
+            v-for="n in [1, 2, 3, 4]"
+            :key="n"
+            type="button"
+            class="touch-btn"
+            :disabled="tube?.location === 'stern' && n > 1"
+            :aria-pressed="(tdc.salvoCount ?? 1) === n"
+            @click="store.setSalvo(n, null); HAPTIC.tap()"
+          >{{ n }}×</button>
+        </div>
+        <template v-if="(tdc.salvoCount ?? 1) > 1 && tube?.location !== 'stern'">
+          <span class="label">Streuung</span>
+          <div class="salvo-btns" role="group" aria-label="Streuwinkel">
+            <button
+              v-for="sp in [1, 2, 3, 4]"
+              :key="sp"
+              type="button"
+              class="touch-btn"
+              :aria-pressed="(tdc.salvoSpreadDeg ?? 2) === sp"
+              @click="store.setSalvo(null, sp); HAPTIC.tap()"
+            >{{ sp }}°</button>
+          </div>
+        </template>
+      </div>
+    </div>
+
     <div class="section fire">
-      <button type="button" class="fire-btn touch-btn" :disabled="!canFire" @click="fire">
-        <span>Rohr {{ tubeName(tdc.selectedTube) }} – Torpedo los!</span>
+      <div v-if="canFire && !sol?.valid" class="blind-warn">
+        Keine gültige Schusslösung – Torpedo läuft geradeaus!
+      </div>
+      <button
+        type="button"
+        class="fire-btn touch-btn"
+        :class="{ warn: canFire && !sol?.valid, armed: confirmBlind }"
+        :disabled="!canFire"
+        @click="fire"
+      >
+        <span v-if="confirmBlind">Wirklich ohne Lösung feuern? Erneut tippen!</span>
+        <span v-else-if="effectiveSalvo > 1">Fächer ({{ effectiveSalvo }} Torpedos) – los!</span>
+        <span v-else>Rohr {{ tubeName(tdc.selectedTube) }} – Torpedo los!</span>
       </button>
     </div>
 
@@ -161,7 +286,40 @@ function fire() {
 .section { padding: 10px 12px; border-bottom: 1px solid var(--line); }
 .sol-lamp { font-size: 11px; padding: 3px 8px; border-radius: 3px; border: 1px solid var(--line-strong); color: var(--muted); background: var(--bg-deep); }
 .sol-lamp.ok { color: var(--green); border-color: color-mix(in oklab, var(--green), black 45%); }
+.sol-lamp.warn { color: var(--amber); border-color: var(--brass-dim); }
 .sol-lamp.bad { color: var(--red); border-color: #7c2b26; }
+.sources { padding: 8px 12px; background: rgba(9, 12, 13, 0.45); }
+.src-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.src-table td { padding: 3px 4px; border-bottom: 1px solid color-mix(in oklab, var(--line), transparent 40%); }
+.src-table tr:last-child td { border-bottom: none; }
+.src-table td:last-child { text-align: right; font-size: 11px; }
+.src-ok { color: var(--green); }
+.src-hydro { color: var(--cyan); }
+.src-warn { color: var(--amber); }
+.salvo { padding: 8px 12px; }
+.salvo-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.salvo-btns { display: flex; gap: 4px; }
+.salvo-btns button {
+  min-inline-size: 40px; min-block-size: 38px; font-family: var(--font-mono); font-size: 13px;
+  background: var(--bg-deep); color: var(--muted); border: 1px solid var(--line-strong); border-radius: 4px; cursor: pointer;
+}
+.salvo-btns button[aria-pressed="true"] {
+  background: linear-gradient(180deg var(--in-oklab), var(--brass-bright), var(--brass));
+  color: #141008; border-color: var(--brass-bright); font-weight: 700;
+}
+.salvo-btns button:disabled { opacity: 0.35; cursor: default; }
+.blind-warn {
+  font-size: 12px; color: var(--amber); text-align: center; margin-bottom: 8px;
+  padding: 5px 8px; background: rgba(229, 169, 60, 0.14); border: 1px solid var(--brass-dim); border-radius: 4px;
+}
+.fire-btn.warn {
+  background: repeating-linear-gradient(-45deg, rgba(255, 220, 120, 0.14) 0 8px, transparent 8px 16px), linear-gradient(180deg, #9a6016, #5e3809);
+  border-color: var(--amber);
+}
+.fire-btn.armed {
+  background: linear-gradient(180deg, #d94c40, #8a1810);
+  border-color: #ff9c91;
+}
 .readouts { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 14px; background: rgba(9, 12, 13, 0.35); }
 .readouts > div { display: flex; justify-content: space-between; align-items: baseline; font-size: 13.5px; }
 .readouts .label { font-size: 10.5px; }

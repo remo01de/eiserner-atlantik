@@ -5,7 +5,8 @@ import { MapRenderer, MapView, estimateMarkerPosition } from '../../engine/MapRe
 import { isLand } from '../../data/coastline.js'
 import { bearingDeg, distanceNm, interceptSolution } from '../../utils/geo.js'
 import { gridLabel } from '../../utils/marineGrid.js'
-import { contactIcon, formatContactLine, formatCourse, formatDuration, formatLatLon, formatShortDateTime } from '../../utils/format.js'
+import { contactIcon, formatContactLine, formatCourse, formatDuration, formatLatLon, formatShortDateTime, formatTime } from '../../utils/format.js'
+import { tdcPreviewTracks } from '../../engine/TorpedoSystem.js'
 import { DEPTH, ordersFor } from '../../engine/uboatSpecs.js'
 import { HAPTIC } from '../../utils/haptics.js'
 
@@ -103,6 +104,8 @@ function frame() {
     uboat: store.uboat,
     env: store.environment,
     contacts: store.contacts,
+    hydrophoneBearings: store.hydrophoneBearings,
+    tdcPreview: tdcPreviewTracks(store),
     torpedoes: store.entities.filter((e) => e.kind === 'torpedo'),
     markers: store.visibleMarkers,
     now: store.campaign.worldTimeMs,
@@ -385,6 +388,31 @@ function focusContact(c) {
 
 const submergedHint = computed(() => store.uboat.depthMeters > DEPTH.periscopeMax && !store.environment.hydrophoneActive)
 
+const waypointRows = computed(() => {
+  const u = store.uboat
+  const spd = Math.abs(u.speedKnots) > 0.3 ? Math.abs(u.speedKnots) : Math.abs(u.targetSpeedKnots)
+  let prev = { lat: u.lat, lon: u.lon }
+  let cumNm = 0
+  return u.waypoints.map((wp, i) => {
+    cumNm += distanceNm(prev.lat, prev.lon, wp.lat, wp.lon)
+    prev = wp
+    const hours = spd > 0.3 ? cumNm / spd : null
+    return {
+      index: i + 1,
+      idx: i,
+      grid: gridLabel(wp.lat, wp.lon),
+      distNm: cumNm,
+      etaClock: hours != null ? formatTime(store.campaign.worldTimeMs + hours * 3600000) : null,
+    }
+  })
+})
+
+const arrivalModes = [
+  { id: 'pause', label: 'Pause' },
+  { id: 'stop', label: 'Stopp' },
+  { id: 'continue', label: 'Weiter' },
+]
+
 const toolDefs = [
   { id: 'pan', icon: 'pan_tool', label: 'Karte' },
   { id: 'waypoint', icon: 'add_location_alt', label: 'Wegpunkt' },
@@ -545,6 +573,15 @@ const toolHint = computed(() => {
             <button
               type="button"
               class="mini-btn touch-btn"
+              aria-label="Heimkurs zur Basis absetzen"
+              :title="`Heimkurs nach ${store.campaign.homePort.name}`"
+              @click="store.plotCourseHome(); HAPTIC.action()"
+            >
+              <q-icon name="home" size="18px" />
+            </button>
+            <button
+              type="button"
+              class="mini-btn touch-btn"
               aria-label="Letzten Wegpunkt löschen"
               :disabled="!store.uboat.waypoints.length"
               @click="store.removeLastWaypoint(); HAPTIC.tap()"
@@ -563,16 +600,35 @@ const toolHint = computed(() => {
           </div>
         </div>
         <div class="pad small">
-          <div v-if="!store.uboat.waypoints.length" class="text-muted">
+          <div class="arrival-row" role="group" aria-label="Verhalten am letzten Wegpunkt">
+            <span class="label">Ankunft</span>
+            <div class="arrival-btns">
+              <button
+                v-for="m in arrivalModes"
+                :key="m.id"
+                type="button"
+                class="touch-btn"
+                :aria-pressed="(store.uboat.waypointArrival ?? 'pause') === m.id"
+                @click="store.setWaypointArrival(m.id); HAPTIC.tap()"
+              >{{ m.label }}</button>
+            </div>
+          </div>
+          <div v-if="!waypointRows.length" class="text-muted">
             Keine Wegpunkte. Werkzeug <strong>Wegpunkt</strong> wählen und auf die Karte tippen.
           </div>
-          <div v-for="(wp, i) in store.uboat.waypoints" :key="i" class="wp-row">
-            <span class="text-amber mono">{{ i + 1 }}</span>
-            <span>{{ gridLabel(wp.lat, wp.lon) }}</span>
-            <span class="text-muted mono">{{ distanceNm(store.uboat.lat, store.uboat.lon, wp.lat, wp.lon).toFixed(0) }} sm</span>
-            <button type="button" class="wp-del touch-btn" aria-label="Wegpunkt entfernen" @click="store.uboat.waypoints.splice(i, 1); HAPTIC.tap()">
+          <div v-for="wp in waypointRows" :key="wp.idx" class="wp-row">
+            <span class="text-amber mono">{{ wp.index }}</span>
+            <span>{{ wp.grid }}</span>
+            <span class="text-muted mono">
+              {{ wp.distNm.toFixed(0) }} sm<template v-if="wp.etaClock"> · {{ wp.etaClock }}</template>
+            </span>
+            <button type="button" class="wp-del touch-btn" aria-label="Wegpunkt entfernen" @click="store.uboat.waypoints.splice(wp.idx, 1); HAPTIC.tap()">
               <q-icon name="close" size="16px" />
             </button>
+          </div>
+          <div v-if="store.hydrophoneBearings.length" class="hb-row">
+            <span class="text-muted">{{ store.hydrophoneBearings.length }} Horchpeilung(en)</span>
+            <button type="button" class="hb-clear touch-btn" @click="store.clearHydrophoneBearings(); HAPTIC.tap()">Löschen</button>
           </div>
         </div>
       </section>
@@ -878,6 +934,20 @@ canvas { display: block; touch-action: none; }
   border-bottom: 1px solid color-mix(in oklab, var(--line), transparent 40%);
 }
 .wp-row:last-child { border-bottom: none; }
+.arrival-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 8px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
+.arrival-btns { display: flex; gap: 4px; }
+.arrival-btns button {
+  min-block-size: 34px; padding: 0 9px; font-family: var(--font-label); font-size: 12px; font-weight: 700; text-transform: uppercase;
+  background: var(--bg-deep); color: var(--muted); border: 1px solid var(--line-strong); border-radius: 4px; cursor: pointer;
+}
+.arrival-btns button[aria-pressed="true"] {
+  background: linear-gradient(180deg var(--in-oklab), var(--brass-bright), var(--brass));
+  color: #141008; border-color: var(--brass-bright);
+}
+.hb-row { display: flex; align-items: center; justify-content: space-between; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
+.hb-clear {
+  min-block-size: 34px; padding: 0 10px; font-size: 11.5px; background: var(--bg-deep); color: var(--cyan); border: 1px solid var(--cyan-dim); border-radius: 4px; cursor: pointer;
+}
 .wp-del {
   min-inline-size: 36px;
   min-block-size: 36px;

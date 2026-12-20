@@ -22,7 +22,21 @@ export function updateUboat(store, dt) {
     const wp = u.waypoints[0]
     if (distanceNm(u.lat, u.lon, wp.lat, wp.lon) < WAYPOINT_REACHED_NM) {
       u.waypoints.shift()
-      store.addLog(u.waypoints.length ? 'Wegpunkt erreicht – neuer Kurs angelegt.' : 'Letzter Wegpunkt erreicht.')
+      if (u.waypoints.length) {
+        store.addLog('Wegpunkt erreicht – neuer Kurs angelegt.')
+      } else {
+        const mode = u.waypointArrival ?? 'pause'
+        if (mode === 'pause') {
+          store.campaign.timeScale = 0
+          store.addLog('Letzter Wegpunkt erreicht – Simulation pausiert.', 'warn')
+        } else if (mode === 'stop') {
+          store.setTelegraph('stop')
+          if (store.campaign.timeScale > 1) store.campaign.timeScale = 1
+          store.addLog('Letzter Wegpunkt erreicht – Maschinen Stopp.', 'warn')
+        } else {
+          store.addLog('Letzter Wegpunkt erreicht.')
+        }
+      }
     } else {
       u.targetHeading = bearingDeg(u.lat, u.lon, wp.lat, wp.lon)
     }

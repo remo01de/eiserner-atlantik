@@ -1,7 +1,7 @@
 <script setup>
-import { computed, inject, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, inject, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from 'vue'
 import { useGameStore } from '../../stores/gameStore.js'
-import { acousticSources, beamReading, ownNoise, recentPings } from '../../engine/acoustics.js'
+import { acousticSources, beamReading, groupAcousticSources, ownNoise, recentPings } from '../../engine/acoustics.js'
 import { tdcTakeOptics } from '../../engine/TorpedoSystem.js'
 import { HYDROPHONE, DEPTH } from '../../engine/uboatSpecs.js'
 import { normalize180, normalize360 } from '../../utils/geo.js'
@@ -10,10 +10,14 @@ import { HAPTIC } from '../../utils/haptics.js'
 
 const store = useGameStore()
 const audio = inject('audio')
-const listenRel = ref(0)
+const listenRel = computed({
+  get: () => store.optics.hydrophoneYaw ?? 0,
+  set: (v) => { store.optics.hydrophoneYaw = normalize180(v) },
+})
 const waterfall = ref(null)
 const reading = ref({ level: 0, source: null, count: 0 })
 const sources = ref([])
+const groupedSources = ref([])
 const pingAlert = ref(null)
 
 const R = 144
@@ -83,7 +87,22 @@ function drawRow(srcs, pings) {
 let raf = 0
 let lastUi = 0
 let pingSeen = 0
+let stationActive = false
+
+function clearWaterfall() {
+  if (!ctx) return
+  ctx.fillStyle = '#0b100e'
+  ctx.fillRect(0, 0, W, H)
+  lastRowMs = null
+}
+
+watch(
+  () => [store.campaign.patrolNumber, store.campaign.startTimeMs],
+  () => clearWaterfall(),
+)
+
 function frame(ts) {
+  if (!stationActive) return
   raf = requestAnimationFrame(frame)
   const srcs = active.value ? acousticSources(store) : []
   const now = store.campaign.worldTimeMs
@@ -108,10 +127,9 @@ function frame(ts) {
   if (ts - lastUi > 120) {
     lastUi = ts
     reading.value = beam
-    sources.value = srcs
-      .filter((s) => s.level > 0.015)
-      .sort((a, b) => b.level - a.level)
-      .slice(0, 8)
+    const audible = srcs.filter((s) => s.level > 0.015).sort((a, b) => b.level - a.level)
+    sources.value = audible.slice(0, 12)
+    groupedSources.value = groupAcousticSources(audible.slice(0, 16), store.hydrophoneIds)
   }
 }
 
@@ -179,27 +197,52 @@ function startHold(deg) {
 }
 
 function sendToTdc() {
-  tdcTakeOptics(store, listenTrue.value)
-  store.addLog(`TVhRe: Horchpeilung ${formatCourse(listenTrue.value)} übernommen (Entfernung geschätzt).`)
+  const label = classification.value?.label ?? 'Horchziel'
+  tdcTakeOptics(store, listenTrue.value, undefined, { source: 'hydrophone', targetName: label })
+  store.addHydrophoneBearing(listenTrue.value, label)
+  store.addLog(`TVhRe: Horchpeilung ${formatCourse(listenTrue.value)} übernommen (Entfernung geschätzt) & auf Karte eingetragen.`)
   HAPTIC.action()
+}
+function plotBearing() {
+  const label = classification.value?.label ?? 'Horchpeilung'
+  store.addHydrophoneBearing(listenTrue.value, label)
+  store.addLog(`Horchpeilung ${formatCourse(listenTrue.value)} mit Zeitstempel auf Seekarte eingetragen.`)
+  HAPTIC.detent()
 }
 function steerTo() {
   store.setHeading(Math.round(listenTrue.value))
   HAPTIC.detent()
 }
+function aimAt(bearing) {
+  listenRel.value = normalize180(bearing - store.uboat.heading)
+  HAPTIC.tap()
+}
+function orderListen() {
+  store.orderListeningMode()
+  HAPTIC.action()
+}
 
-onMounted(() => {
-  ctx = waterfall.value.getContext('2d')
-  ctx.fillStyle = '#0b100e'
-  ctx.fillRect(0, 0, W, H)
+function activate() {
+  if (stationActive) return
+  stationActive = true
   pingSeen = performance.now()
   raf = requestAnimationFrame(frame)
-})
-onBeforeUnmount(() => {
+}
+function deactivate() {
+  stationActive = false
   stopHold()
   cancelAnimationFrame(raf)
   audio.setHydrophone({ active: false })
+}
+
+onMounted(() => {
+  ctx = waterfall.value.getContext('2d')
+  clearWaterfall()
+  activate()
 })
+onActivated(activate)
+onDeactivated(deactivate)
+onBeforeUnmount(deactivate)
 
 const statusText = computed(() => {
   if (!submerged.value) return 'Boot aufgetaucht – GHG nicht klar'
@@ -293,8 +336,12 @@ const levelPct = computed(() => Math.min(100, Math.sqrt(reading.value.level) * 1
 
           <div class="actions">
             <button type="button" class="touch-btn accent" @click="sendToTdc">Peilung → TVhRe</button>
+            <button type="button" class="touch-btn" @click="plotBearing">Peilung → Karte</button>
             <button type="button" class="touch-btn" @click="steerTo">Boot auf Peilung</button>
           </div>
+          <button v-if="!active" type="button" class="touch-btn listen-btn" @click="orderListen">
+            Horchfahrt befehlen (30 m · 2,5 kn)
+          </button>
         </div>
       </div>
     </section>
@@ -322,25 +369,49 @@ const levelPct = computed(() => Math.min(100, Math.sqrt(reading.value.level) * 1
           />
           <div class="marker heading" :style="{ left: (store.uboat.heading / 360) * 100 + '%' }" />
           <div class="marker listen" :style="{ left: (listenTrue / 360) * 100 + '%' }" />
-          <div v-if="!active" class="wf-off">{{ statusText }}</div>
+          <div v-if="!active" class="wf-off">
+            <div>{{ statusText }}</div>
+            <button type="button" class="touch-btn listen-btn compact" @click="orderListen">Horchfahrt (30 m · 2,5 kn)</button>
+          </div>
         </div>
-        <div class="time-hint label">Finger im Peilschreiber ziehen zum Peilen · eine Zeile = {{ ROW_INTERVAL_MS / 1000 }} s</div>
+        <div class="time-hint label">Finger im Peilschreiber ziehen zum Peilen · eine Zeile = {{ ROW_INTERVAL_MS / 1000 }} s · Verlauf bleibt erhalten</div>
       </div>
       <div class="list">
-        <div class="list-head label"><span>Peilung</span><span>Geräusch</span><span>Trend</span><span>Pegel</span></div>
-        <div v-if="!active || !sources.length" class="text-muted small pad">{{ active ? 'Keine Schraubengeräusche.' : '–' }}</div>
-        <button
-          v-for="s in active ? sources : []"
-          :key="s.id"
-          type="button"
-          class="list-row touch-btn"
-          @click="listenRel = normalize180(s.bearing - store.uboat.heading); HAPTIC.tap()"
-        >
-          <span class="mono text-cyan">{{ formatCourse(s.bearing) }}</span>
-          <span class="src-label" :class="{ 'text-amber': s.kind === 'escort', 'text-red': s.kind === 'torpedo' }">{{ s.label }}</span>
-          <span class="mono small">{{ s.rangeRate < -2 ? 'näher' : s.rangeRate > 2 ? 'weiter' : '–' }}</span>
-          <span class="bar"><i :style="{ width: Math.min(100, Math.sqrt(s.level) * 110) + '%' }" /></span>
-        </button>
+        <div class="list-head label"><span>ID</span><span>Peilung</span><span>Geräusch</span><span>Trend</span><span>Pegel</span></div>
+        <div v-if="!active || !groupedSources.length" class="text-muted small pad">{{ active ? 'Keine Schraubengeräusche.' : '–' }}</div>
+        <template v-for="g in active ? groupedSources : []" :key="g.id">
+          <template v-if="g.type === 'convoy'">
+            <button type="button" class="group-head touch-btn" @click="aimAt(g.meanBearing)">
+              <span class="mono text-amber">{{ g.count }}×</span>
+              <span class="mono text-cyan">{{ formatCourse(g.minBearing) }}–{{ formatCourse(g.maxBearing) }}</span>
+              <span class="src-label text-amber">
+                <strong>{{ g.label }}</strong> ({{ g.merchantCount }} H · {{ g.escortCount }} G)
+              </span>
+              <span class="mono small text-muted">Ø {{ formatCourse(g.meanBearing) }}</span>
+              <span class="bar"><i :style="{ width: Math.min(100, Math.sqrt(g.maxLevel) * 110) + '%' }" /></span>
+            </button>
+            <button
+              v-for="s in g.items"
+              :key="s.id"
+              type="button"
+              class="list-row grouped touch-btn"
+              @click="aimAt(s.bearing)"
+            >
+              <span class="mono code">{{ s.code }}</span>
+              <span class="mono text-cyan">{{ formatCourse(s.bearing) }}</span>
+              <span class="src-label" :class="s.kind === 'escort' ? 'text-amber' : s.kind === 'torpedo' ? 'text-red' : 'text-green'">{{ s.label }}</span>
+              <span class="mono small">{{ s.rangeRate < -2 ? 'näher' : s.rangeRate > 2 ? 'weiter' : '–' }}</span>
+              <span class="bar"><i :style="{ width: Math.min(100, Math.sqrt(s.level) * 110) + '%' }" /></span>
+            </button>
+          </template>
+          <button v-else type="button" class="list-row touch-btn" @click="aimAt(g.item.bearing)">
+            <span class="mono code">{{ g.item.code }}</span>
+            <span class="mono text-cyan">{{ formatCourse(g.item.bearing) }}</span>
+            <span class="src-label" :class="g.item.kind === 'escort' ? 'text-amber' : g.item.kind === 'torpedo' ? 'text-red' : 'text-green'">{{ g.item.label }}</span>
+            <span class="mono small">{{ g.item.rangeRate < -2 ? 'näher' : g.item.rangeRate > 2 ? 'weiter' : '–' }}</span>
+            <span class="bar"><i :style="{ width: Math.min(100, Math.sqrt(g.item.level) * 110) + '%' }" /></span>
+          </button>
+        </template>
       </div>
     </section>
   </div>
@@ -379,7 +450,13 @@ const levelPct = computed(() => Math.min(100, Math.sqrt(reading.value.level) * 1
 .meter > div { height: 100%; background: linear-gradient(90deg var(--in-oklab), var(--cyan-dim), var(--cyan), var(--amber)); transition: width 0.15s; }
 .class { font-size: 14px; }
 .small { font-size: 12px; }
-.actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.actions { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.listen-btn {
+  width: 100%; min-block-size: 46px; font-family: var(--font-label); font-weight: 700; font-size: 13.5px; letter-spacing: 0.08em; text-transform: uppercase;
+  background: linear-gradient(180deg var(--in-oklab), var(--brass-bright), var(--brass));
+  color: #141008; border: 1px solid var(--brass-bright); border-radius: 5px; cursor: pointer;
+}
+.listen-btn.compact { width: auto; padding: 0 18px; margin-top: 10px; }
 .actions button {
   min-block-size: 48px;
   font-family: var(--font-label);
@@ -412,6 +489,7 @@ canvas { display: block; width: 100%; height: 260px; image-rendering: pixelated;
   position: absolute;
   inset: 0;
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
   padding: 12px;
@@ -430,8 +508,21 @@ canvas { display: block; width: 100%; height: 260px; image-rendering: pixelated;
 @keyframes blink { 50% { opacity: 0.4; } }
 
 .list { flex: 1; overflow-y: auto; overscroll-behavior: contain; padding: 0 12px 12px; }
-.list-head, .list-row { display: grid; grid-template-columns: 74px 1fr 66px 110px; gap: 10px; align-items: center; }
+.list-head, .list-row, .group-head { display: grid; grid-template-columns: 44px 86px 1fr 56px 96px; gap: 8px; align-items: center; }
 .list-head { font-size: 10.5px; padding: 8px 0 5px; border-bottom: 1px solid var(--line-strong); }
+.group-head {
+  width: 100%;
+  min-block-size: 48px;
+  text-align: left;
+  font-size: 13px;
+  padding: 6px 8px;
+  margin-top: 6px;
+  background: rgba(200, 157, 84, 0.14);
+  color: var(--text);
+  border: 1px solid var(--brass-dim);
+  border-radius: 5px;
+  cursor: pointer;
+}
 .list-row {
   width: 100%;
   min-block-size: 48px;
@@ -444,6 +535,8 @@ canvas { display: block; width: 100%; height: 260px; image-rendering: pixelated;
   border-bottom: 1px solid var(--line);
   cursor: pointer;
 }
+.list-row.grouped { padding-left: 12px; background: rgba(9, 12, 13, 0.35); }
+.code { font-size: 12px; color: var(--brass-bright); }
 .src-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bar { height: 8px; background: #0a1118; border: 1px solid var(--line); border-radius: 2px; }
 .bar i { display: block; height: 100%; background: var(--cyan); }

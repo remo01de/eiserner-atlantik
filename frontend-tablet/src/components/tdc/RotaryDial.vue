@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onBeforeUnmount, ref, useId } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, useId } from 'vue'
 import { HAPTIC } from '../../utils/haptics.js'
 
 const props = defineProps({
@@ -18,6 +18,9 @@ const uid = useId()
 const brassId = `dialBrassV2-${uid}`
 const knobId = `knobGradV2-${uid}`
 const knob = ref(null)
+const editing = ref(false)
+const editInput = ref(null)
+const editText = ref('')
 let drag = null
 
 const angle = computed(() => {
@@ -65,11 +68,13 @@ function up() {
 
 let holdTimer = null
 let holdInterval = null
+let holdTicks = 0
 function stopHold() {
   clearTimeout(holdTimer)
   clearInterval(holdInterval)
   holdTimer = null
   holdInterval = null
+  holdTicks = 0
 }
 function nudge(d) {
   emit('update:modelValue', clampValue(props.modelValue + d * props.step))
@@ -79,10 +84,32 @@ function startHold(d) {
   nudge(d)
   stopHold()
   holdTimer = setTimeout(() => {
-    holdInterval = setInterval(() => nudge(d), 85)
-  }, 320)
+    holdInterval = setInterval(() => {
+      holdTicks++
+      nudge(d * (holdTicks >= 10 ? 5 : 1))
+    }, 85)
+  }, 300)
 }
 onBeforeUnmount(stopHold)
+
+async function beginEdit() {
+  editText.value = String(props.modelValue)
+  editing.value = true
+  await nextTick()
+  editInput.value?.focus()
+  editInput.value?.select()
+}
+function commitEdit() {
+  if (!editing.value) return
+  editing.value = false
+  const raw = String(editText.value ?? '').trim()
+  if (!raw) return
+  const parsed = Number(raw.replace(',', '.'))
+  if (Number.isFinite(parsed)) emit('update:modelValue', clampValue(parsed))
+}
+function cancelEdit() {
+  editing.value = false
+}
 
 const ticks = computed(() => {
   const n = props.wrap ? 36 : 31
@@ -131,7 +158,22 @@ const ticks = computed(() => {
       </g>
       <circle r="5" :fill="`url(#${brassId})`" />
     </svg>
-    <div class="val-display mono">{{ format(modelValue) }}<small v-if="unit"> {{ unit }}</small></div>
+    <input
+      v-if="editing"
+      ref="editInput"
+      v-model="editText"
+      type="text"
+      inputmode="decimal"
+      class="edit-input mono"
+      :aria-label="`${label} direkt eingeben`"
+      @keydown.stop
+      @keydown.enter.prevent="commitEdit"
+      @keydown.escape.prevent="cancelEdit"
+      @blur="commitEdit"
+    />
+    <button v-else type="button" class="val-display mono touch-btn" :title="`${label} direkt eingeben`" @click="beginEdit">
+      {{ format(modelValue) }}<small v-if="unit"> {{ unit }}</small>
+    </button>
     <div class="step-row">
       <button
         type="button"
@@ -159,8 +201,16 @@ const ticks = computed(() => {
 .dial { display: flex; flex-direction: column; align-items: center; gap: 5px; flex: 1; min-width: 0; }
 .label { font-size: 11px; }
 svg { width: 102px; height: 102px; cursor: grab; touch-action: none; }
-.val-display { font-size: 15px; font-weight: 600; color: var(--amber); }
+.val-display {
+  font-size: 15px; font-weight: 600; color: var(--amber);
+  background: transparent; border: 1px solid transparent; border-radius: 4px; padding: 2px 8px; cursor: pointer;
+}
+.val-display:active { border-color: var(--brass-dim); background: var(--bg-deep); }
 .val-display small { color: var(--muted); font-size: 11px; }
+.edit-input {
+  width: 84px; height: 32px; text-align: center; font-size: 15px; font-weight: 600;
+  color: var(--amber); background: var(--bg-deep); border: 1.5px solid var(--brass-bright); border-radius: 4px;
+}
 .step-row { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; width: 100%; max-width: 116px; }
 .step-row button {
   min-block-size: 42px;

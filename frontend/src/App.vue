@@ -124,9 +124,10 @@ onBeforeUnmount(() => {
 })
 
 // --- Tastatur ---------------------------------------------------------------
+let blindFireUntil = 0
 function onKey(ev) {
   if (!started.value) return
-  if (ev.target instanceof HTMLInputElement || ev.target instanceof HTMLTextAreaElement) return
+  if (ev.target instanceof HTMLInputElement || ev.target instanceof HTMLTextAreaElement || ev.target instanceof HTMLSelectElement) return
   const fIndex = /^F([1-6])$/.exec(ev.key)
   if (fIndex) {
     ev.preventDefault()
@@ -142,9 +143,21 @@ function onKey(ev) {
       if (store.ui.alarm !== 'alarm') store.ui.redLight = !store.ui.redLight
       break
     case ' ':
+      if (ev.target instanceof HTMLButtonElement) return
       ev.preventDefault()
-      if (store.ui.station === 'bridge' && store.optics.gunMode) store.fireDeckGun()
-      else store.fireTorpedo()
+      if (store.ui.station === 'bridge' && store.optics.gunMode) {
+        store.fireDeckGun()
+      } else if (!store.uboat.tdc.solution?.valid && Date.now() > blindFireUntil) {
+        blindFireUntil = Date.now() + 4500
+        $q.notify({
+          message: 'Keine gültige Schusslösung! Leertaste innerhalb 4 s erneut drücken für Geradeauslauf.',
+          color: 'orange-10',
+          icon: 'warning',
+        })
+      } else {
+        blindFireUntil = 0
+        store.fireTorpedo()
+      }
       break
     default: return
   }
@@ -206,7 +219,7 @@ watchEffect(() => {
   <div class="app" :class="{ shaking }">
     <TopStatusBar @menu="menuOpen = true" @end-patrol="endPatrol" />
     <main class="station">
-      <KeepAlive include="MapStation">
+      <KeepAlive :include="['MapStation', 'HydrophoneStation']">
         <component :is="current" />
       </KeepAlive>
       <div class="zentrale-frame" :class="{ redlight: redLightActive }" aria-hidden="true" />

@@ -20,6 +20,17 @@ const KN_TO_MPS = METERS_PER_NM / 3600
 
 export const tubeName = (id) => TUBE_NAMES[id - 1] ?? String(id)
 
+export function freshTdcSources() {
+  return { bearing: 'none', range: 'default', course: 'default', speed: 'default' }
+}
+
+function ensureTdcMeta(tdc) {
+  tdc.sources ??= freshTdcSources()
+  if (tdc.targetName === undefined) tdc.targetName = null
+  if (!Number.isFinite(tdc.salvoCount) || tdc.salvoCount < 1) tdc.salvoCount = 1
+  if (!Number.isFinite(tdc.salvoSpreadDeg) || tdc.salvoSpreadDeg <= 0) tdc.salvoSpreadDeg = 2
+}
+
 // ---------------------------------------------------------------------------
 // Rohre
 // ---------------------------------------------------------------------------
@@ -80,9 +91,22 @@ function setAnchor(store, trueBearing, rangeMeters) {
   tdc.hasData = true
 }
 
-/** Peilung (und optional Entfernung) von der Optik übernehmen. */
-export function tdcTakeOptics(store, trueBearing, rangeMeters) {
+/** Peilung (und optional Entfernung) von Optik oder Horchraum übernehmen. */
+export function tdcTakeOptics(store, trueBearing, rangeMeters, meta = {}) {
   const tdc = store.uboat.tdc
+  ensureTdcMeta(tdc)
+  const bearingSource = meta.source ?? 'optic'
+  tdc.sources.bearing = bearingSource
+  if (rangeMeters != null) {
+    tdc.sources.range = meta.rangeSource ?? 'stadimeter'
+  } else if (tdc.sources.range === 'none') {
+    tdc.sources.range = 'default'
+  }
+  if (meta.targetName !== undefined) {
+    tdc.targetName = meta.targetName
+  } else if (bearingSource === 'hydrophone') {
+    tdc.targetName = 'Horchziel'
+  }
   setAnchor(store, trueBearing, rangeMeters ?? tdc.targetRangeMeters)
   updateTdc(store)
 }
@@ -90,6 +114,7 @@ export function tdcTakeOptics(store, trueBearing, rangeMeters) {
 /** Einzelnen Wert am Rechner einstellen; die Koppelrechnung läuft vom aktuellen Schätzort weiter. */
 export function tdcSetValue(store, field, value) {
   const tdc = store.uboat.tdc
+  ensureTdcMeta(tdc)
   if (tdc.hasData) {
     const est = tdcTargetEstimate(store)
     tdc.anchorLat = est.lat
@@ -98,13 +123,16 @@ export function tdcSetValue(store, field, value) {
   }
   if (field === 'targetRangeMeters') {
     tdc.targetRangeMeters = value
+    tdc.sources.range = 'manual'
     // Ohne Peilung nur vormerken – der Anker entsteht erst mit der Übernahme von der Optik
     if (!tdc.hasData) return
     setAnchor(store, bearingDeg(store.uboat.lat, store.uboat.lon, tdc.anchorLat, tdc.anchorLon), value)
   } else if (field === 'targetCourse') {
     tdc.targetCourse = normalize360(value)
+    tdc.sources.course = 'manual'
   } else if (field === 'targetSpeedKnots') {
     tdc.targetSpeedKnots = Math.max(0, value)
+    tdc.sources.speed = 'manual'
   }
   updateTdc(store)
 }
@@ -112,6 +140,9 @@ export function tdcSetValue(store, field, value) {
 /** Hilfe: exakte Zieldaten eines erfassten Schiffs einspeisen. */
 export function tdcAutoFill(store, target) {
   const tdc = store.uboat.tdc
+  ensureTdcMeta(tdc)
+  tdc.targetName = target.ship?.type ?? null
+  tdc.sources = { bearing: 'optic', range: 'auto', course: 'auto', speed: 'auto' }
   tdc.targetCourse = normalize360(target.pose.course)
   tdc.targetSpeedKnots = Math.round(target.pose.speed * 10) / 10
   tdc.anchorLat = target.pose.lat
@@ -124,6 +155,8 @@ export function tdcAutoFill(store, target) {
 export function tdcClear(store) {
   const tdc = store.uboat.tdc
   tdc.hasData = false
+  tdc.targetName = null
+  tdc.sources = freshTdcSources()
   tdc.solution = null
   tdc.calculatedGyroAngle = 0
 }
@@ -191,6 +224,7 @@ export function solveWithTurn({ own, target, launchHeading, targetCourse, target
 export function updateTdc(store) {
   const u = store.uboat
   const tdc = u.tdc
+  ensureTdcMeta(tdc)
   const tube = selectedTube(store)
   if (!tdc.hasData || !tube) {
     tdc.solution = null
@@ -216,25 +250,64 @@ export function updateTdc(store) {
     sol.valid = false
     sol.reason = `Schusswinkel ${Math.round(sol.gyroAngle)}° – Boot andrehen`
   }
+  const src = tdc.sources
+  const hasDefaults = src.range === 'default' || src.course === 'default' || src.speed === 'default'
+  const quality = !sol.valid ? 'invalid' : hasDefaults || src.bearing === 'hydrophone' ? 'estimated' : 'confirmed'
   tdc.solution = {
     valid: sol.valid,
+    quality,
     reason: sol.reason,
     aob: sol.aob,
     gyroAngle: sol.gyroAngle ?? 0,
     aimBearing: sol.aimBearing ?? brg,
     runTimeSeconds: sol.runTimeSeconds ?? 0,
     runDistanceMeters: sol.runDistanceMeters ?? 0,
+    maxRangeMeters: spec.rangeMeters,
   }
   tdc.calculatedGyroAngle = Math.round((sol.gyroAngle ?? 0) * 10) / 10
+}
+
+/** Liefert die berechneten Torpedobahnen (inkl. Fächer) für die Seekarten-Vorschau. */
+export function tdcPreviewTracks(store) {
+  const u = store.uboat
+  const tdc = u.tdc
+  const sol = tdc.solution
+  const tube = selectedTube(store)
+  if (!tdc.hasData || !sol || !tube) return null
+  ensureTdcMeta(tdc)
+  const spec = TORPEDO_SPECS[tube.type]
+  const count = Math.max(1, Math.min(tube.location === 'stern' ? 1 : 4, Math.round(tdc.salvoCount || 1)))
+  const spread = Math.max(0.5, Math.min(6, Number(tdc.salvoSpreadDeg) || 2))
+  const launchHeading = tube.location === 'stern' ? normalize360(u.heading + 180) : u.heading
+  const baseAim = sol.valid ? sol.aimBearing : launchHeading
+  const distM = sol.valid ? sol.runDistanceMeters : Math.min(spec.rangeMeters, tdc.targetRangeMeters)
+  const tracks = []
+  for (let i = 0; i < count; i++) {
+    const offset = count === 1 ? 0 : (i - (count - 1) / 2) * spread
+    const aimBearing = normalize360(baseAim + offset)
+    const end = movePosition(u.lat, u.lon, aimBearing, distM / METERS_PER_NM)
+    tracks.push({ aimBearing, endLat: end.lat, endLon: end.lon })
+  }
+  const est = tdcTargetEstimate(store)
+  return {
+    valid: sol.valid,
+    quality: sol.quality,
+    runDistanceMeters: distM,
+    maxRangeMeters: spec.rangeMeters,
+    targetLat: est?.lat ?? null,
+    targetLon: est?.lon ?? null,
+    tracks,
+  }
 }
 
 // ---------------------------------------------------------------------------
 // Schießen
 // ---------------------------------------------------------------------------
 
-/** @returns {{ ok: boolean, message: string }} */
-export function fireTorpedo(store) {
+/** @returns {{ ok: boolean, message: string, launched?: number }} */
+export function fireTorpedo(store, opts = {}) {
   const u = store.uboat
+  ensureTdcMeta(u.tdc)
   const tube = selectedTube(store)
   const name = tubeName(u.tdc.selectedTube)
   const fail = (message) => {
@@ -252,44 +325,75 @@ export function fireTorpedo(store) {
   const sol = u.tdc.solution
   const stern = tube.location === 'stern'
   const launchHeading = stern ? normalize360(u.heading + 180) : u.heading
-  const aim = sol?.valid ? sol.aimBearing : launchHeading
-  const spec = TORPEDO_SPECS[tube.type]
-  const start = { lat: u.lat, lon: u.lon }
+  const baseAim = sol?.valid ? sol.aimBearing : launchHeading
+  const requestedCount = Math.max(1, Math.min(stern ? 1 : 4, Math.round(opts.count ?? u.tdc.salvoCount ?? 1)))
+  const spreadDeg = Math.max(0.5, Math.min(6, Number(opts.spreadDeg ?? u.tdc.salvoSpreadDeg ?? 2)))
 
-  const torpedo = {
-    id: store.nextId('t'),
-    kind: 'torpedo',
-    type: tube.type,
-    tube: tube.id,
-    lat: start.lat,
-    lon: start.lon,
-    startLat: start.lat,
-    startLon: start.lon,
-    heading: launchHeading,
-    targetHeading: aim,
-    speed: spec.speedKnots,
-    depth: tube.depth,
-    runMeters: 0,
-    maxRange: spec.rangeMeters,
-    expectedRunSeconds: sol?.valid ? sol.runTimeSeconds : null,
-    launchedMs: store.campaign.worldTimeMs,
-    wake: spec.wake,
+  // Klare Rohre derselben Seite sammeln (beginnend mit dem gewählten Rohr)
+  const fireTubes = [tube]
+  if (requestedCount > 1) {
+    for (const t of u.tubes) {
+      if (fireTubes.length >= requestedCount) break
+      if (t.id !== tube.id && t.location === tube.location && t.status === 'ready') fireTubes.push(t)
+    }
   }
-  store.entities.push(torpedo)
-  tube.status = 'empty'
-  tube.loaded = false
-  tube.reloadAtMs = null
 
-  const gyro = normalize180(aim - launchHeading)
+  const n = fireTubes.length
+  const launchedNames = []
+  let lastTorpedo = null
+  for (let i = 0; i < n; i++) {
+    const t = fireTubes[i]
+    const spec = TORPEDO_SPECS[t.type]
+    const offset = n === 1 ? 0 : (i - (n - 1) / 2) * spreadDeg
+    const aim = normalize360(baseAim + offset)
+    const start = { lat: u.lat, lon: u.lon }
+    const torpedo = {
+      id: store.nextId('t'),
+      kind: 'torpedo',
+      type: t.type,
+      tube: t.id,
+      lat: start.lat,
+      lon: start.lon,
+      startLat: start.lat,
+      startLon: start.lon,
+      heading: launchHeading,
+      targetHeading: aim,
+      speed: spec.speedKnots,
+      depth: t.depth,
+      runMeters: 0,
+      maxRange: spec.rangeMeters,
+      expectedRunSeconds: sol?.valid ? sol.runTimeSeconds : null,
+      launchedMs: store.campaign.worldTimeMs,
+      wake: spec.wake,
+    }
+    store.entities.push(torpedo)
+    t.status = 'empty'
+    t.loaded = false
+    t.reloadAtMs = null
+    launchedNames.push(tubeName(t.id))
+    lastTorpedo = torpedo
+  }
+
+  const gyro = normalize180(baseAim - launchHeading)
   const runText = sol?.valid ? ` Laufzeit ${Math.round(sol.runTimeSeconds)} s.` : ' Ohne Schusslösung (Geradeauslauf).'
-  store.addLog(`Rohr ${name} – los! ${tube.type}, Schusswinkel ${gyro >= 0 ? '+' : ''}${gyro.toFixed(1)}°, Tiefe ${tube.depth} m.${runText}`, 'alarm')
-  emit('torpedoLaunch', { id: torpedo.id, stern })
+  if (n > 1) {
+    store.addLog(
+      `Fächerschuss (${n} Torpedos, Rohre ${launchedNames.join(', ')}, ±${spreadDeg.toFixed(1)}°) – los! Schusswinkel ${gyro >= 0 ? '+' : ''}${gyro.toFixed(1)}°.${runText}`,
+      'alarm',
+    )
+  } else {
+    store.addLog(
+      `Rohr ${name} – los! ${tube.type}, Schusswinkel ${gyro >= 0 ? '+' : ''}${gyro.toFixed(1)}°, Tiefe ${tube.depth} m.${runText}`,
+      'alarm',
+    )
+  }
+  emit('torpedoLaunch', { id: lastTorpedo.id, stern, count: n })
 
   // Nächstes klares Rohr gleicher Seite automatisch wählen
   const next = u.tubes.find((t) => t.status === 'ready' && t.location === tube.location) ?? u.tubes.find((t) => t.status === 'ready')
   if (next) u.tdc.selectedTube = next.id
   updateTdc(store)
-  return { ok: true, message: `Rohr ${name} los` }
+  return { ok: true, message: n > 1 ? `Fächer (${n} Torpedos) los` : `Rohr ${name} los`, launched: n }
 }
 
 // ---------------------------------------------------------------------------

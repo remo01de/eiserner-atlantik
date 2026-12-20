@@ -1,5 +1,5 @@
 // Akustisches Lagebild für den Horchraum (Gruppenhorchgerät, GHG).
-import { bearingDeg, DEG, distanceNm, normalize180 } from '../utils/geo.js'
+import { bearingDeg, DEG, distanceNm, normalize180, normalize360 } from '../utils/geo.js'
 import { isEscortType } from '../data/ships.js'
 import { allShips } from './shipPositions.js'
 import { HYDROPHONE } from './uboatSpecs.js'
@@ -79,4 +79,91 @@ export function beamReading(sources, trueBearing, beamHalf = 8) {
     }
   }
   return { level, source: best && (bestPart > 0.008 || level > 0.02) ? best : null, count }
+}
+
+/**
+ * Vergibt stabile Horch-Kontaktkennungen (H01, H02, …) und gruppiert
+ * nahe beieinander liegende Handelsschiff-/Geleitgeräusche zu einem vermuteten Geleitzug.
+ * @param {Array<object>} sources
+ * @param {{ next: number, byId: Record<string, string> }} idRegistry
+ */
+export function groupAcousticSources(sources, idRegistry) {
+  const reg = idRegistry ?? { next: 1, byId: {} }
+  const tagged = sources.map((s) => {
+    let code = reg.byId[s.id]
+    if (!code) {
+      code = `H${String(reg.next++).padStart(2, '0')}`
+      reg.byId[s.id] = code
+    }
+    return { ...s, code }
+  })
+
+  // Torpedos und sinkende Schiffe immer einzeln hervorheben
+  const solos = tagged.filter((s) => s.kind === 'torpedo' || s.kind === 'sinking')
+  const ships = tagged.filter((s) => s.kind === 'merchant' || s.kind === 'escort')
+
+  // Nach Peilung sortieren und zusammenhängende Cluster (<= 14° Lücke) bilden
+  const sorted = [...ships].sort((a, b) => a.bearing - b.bearing)
+  const clusters = []
+  for (const s of sorted) {
+    const last = clusters[clusters.length - 1]
+    if (last && Math.abs(normalize180(s.bearing - last[last.length - 1].bearing)) <= 14) {
+      last.push(s)
+    } else {
+      clusters.push([s])
+    }
+  }
+  // Wrap-around über 360°/0° zusammenführen
+  if (clusters.length > 1) {
+    const first = clusters[0]
+    const last = clusters[clusters.length - 1]
+    if (Math.abs(normalize180(first[0].bearing - last[last.length - 1].bearing)) <= 14) {
+      clusters[0] = [...last, ...first]
+      clusters.pop()
+    }
+  }
+
+  const groups = []
+  for (const c of clusters) {
+    if (c.length >= 3) {
+      let sx = 0
+      let sy = 0
+      let maxLevel = 0
+      let merchantCount = 0
+      let escortCount = 0
+      for (const item of c) {
+        sx += Math.sin(item.bearing * DEG)
+        sy += Math.cos(item.bearing * DEG)
+        if (item.level > maxLevel) maxLevel = item.level
+        if (item.kind === 'merchant') merchantCount++
+        else if (item.kind === 'escort') escortCount++
+      }
+      const meanBearing = normalize360((Math.atan2(sx, sy) * 180) / Math.PI)
+      const rels = c.map((item) => normalize180(item.bearing - meanBearing))
+      const minBearing = normalize360(meanBearing + Math.min(...rels))
+      const maxBearing = normalize360(meanBearing + Math.max(...rels))
+      const items = [...c].sort((a, b) => b.level - a.level)
+      groups.push({
+        type: 'convoy',
+        id: `grp-${items[0].code}`,
+        label: 'Vermuteter Geleitzug',
+        count: c.length,
+        merchantCount,
+        escortCount,
+        meanBearing,
+        minBearing,
+        maxBearing,
+        maxLevel,
+        items,
+      })
+    } else {
+      for (const item of c) {
+        groups.push({ type: 'single', id: item.id, maxLevel: item.level, item })
+      }
+    }
+  }
+  for (const item of solos) {
+    groups.push({ type: 'single', id: item.id, maxLevel: item.level + 0.5, item })
+  }
+  return groups.sort((a, b) => b.maxLevel - a.maxLevel)
 }
