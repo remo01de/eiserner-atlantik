@@ -1,6 +1,8 @@
+import * as THREE from 'three'
 import { describe, expect, it } from 'vitest'
 import { createOcean } from '../src/engine/three/ocean.js'
 import { createSky } from '../src/engine/three/sky.js'
+import { buildOwnUboatModel, OWN_UBOAT } from '../src/engine/three/uboatModel.js'
 import { AdaptiveRenderScale } from '../src/engine/three/renderScale.js'
 
 describe('3D-Landschaft', () => {
@@ -59,5 +61,34 @@ describe('Adaptive 3D-Auflösung', () => {
     expect(quality.sample(16)).toBe(0.85)
     for (let i = 0; i < 149; i++) expect(quality.sample(16)).toBeNull()
     expect(quality.sample(16)).toBe(1)
+  })
+})
+
+describe('Eigenes Typ-VII-C-Modell (Brücke & Deckgeschütz)', () => {
+  it('erstreckt sich vor und hinter der Brücke und stellt den Turm achteraus vor das Deckgeschütz', () => {
+    const uboat = buildOwnUboatModel()
+    try {
+      uboat.group.updateMatrixWorld(true)
+      const box = new THREE.Box3().setFromObject(uboat.group)
+      // Vorschiff (Bug) liegt deutlich vor der Brücke (−z), Achterschiff (Heck) deutlich dahinter (+z)
+      expect(box.min.z).toBeLessThan(OWN_UBOAT.bridgeCam.z - 20)
+      expect(box.max.z).toBeGreaterThan(OWN_UBOAT.bridgeCam.z + 30)
+
+      // Turm ragt deutlich über die Geschütz-Augenhöhe hinaus und liegt hinter dem Geschütz
+      const tower = uboat.group.getObjectByName('conningTower')
+      expect(tower).toBeTruthy()
+      const towerBox = new THREE.Box3().setFromObject(tower)
+      expect(towerBox.min.z).toBeGreaterThan(OWN_UBOAT.gunCam.z + 5)
+      expect(towerBox.max.y).toBeGreaterThan(OWN_UBOAT.gunCam.y + 3)
+
+      // Geschütz-Ausrichtung & Nahbereichs-Ausblendung
+      uboat.update({ gunYaw: 90, mode: 'gun' })
+      expect(uboat.gunGroup.rotation.y).toBeCloseTo(-Math.PI / 2, 5)
+      expect(uboat.gunBreech.visible).toBe(false)
+      uboat.update({ gunYaw: 0, mode: 'bridge' })
+      expect(uboat.gunBreech.visible).toBe(true)
+    } finally {
+      uboat.dispose()
+    }
   })
 })

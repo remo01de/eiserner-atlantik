@@ -197,6 +197,9 @@ const redLightActive = computed(() => store.ui.redLight || store.ui.alarm === 'a
 watchEffect(() => {
   document.documentElement.dataset.lighting = redLightActive.value ? 'red' : 'normal'
 })
+watchEffect(() => {
+  audio.setHydrophoneListening(store.ui.station === 'hydrophone')
+})
 </script>
 
 <template>

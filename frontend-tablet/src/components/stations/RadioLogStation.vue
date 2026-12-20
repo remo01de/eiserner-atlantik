@@ -4,12 +4,13 @@ import { useGameStore } from '../../stores/gameStore.js'
 import { sendStatusReport } from '../../engine/AiDirector.js'
 import { formatBrt, formatShortDateTime } from '../../utils/format.js'
 import { HAPTIC } from '../../utils/haptics.js'
+import GramophonePanel from '../radio/GramophonePanel.vue'
 
 const store = useGameStore()
 const decoding = reactive({})
 const timers = new Set()
 const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'
-const mobileTab = ref('radio') // 'radio' | 'ktb' | 'sunk'
+const mobileTab = ref('radio') // 'radio' | 'records' | 'ktb' | 'sunk'
 
 function decrypt(msg) {
   if (msg.decrypted || decoding[msg.id] != null) return
@@ -58,63 +59,68 @@ const levelIcon = { info: 'notes', warn: 'warning', alarm: 'campaign', contact: 
     <!-- Hochformat-/Schmalbild-Umschalter -->
     <div class="portrait-tabs" role="tablist" aria-label="Funkraum-Bereiche">
       <button type="button" role="tab" class="touch-btn" :aria-selected="mobileTab === 'radio'" @click="mobileTab = 'radio'; HAPTIC.tap()">Funk ({{ store.radioLog.length }})</button>
+      <button type="button" role="tab" class="touch-btn" :aria-selected="mobileTab === 'records'" @click="mobileTab = 'records'; HAPTIC.tap()">Platten</button>
       <button type="button" role="tab" class="touch-btn" :aria-selected="mobileTab === 'ktb'" @click="mobileTab = 'ktb'; HAPTIC.tap()">KTB</button>
       <button type="button" role="tab" class="touch-btn" :aria-selected="mobileTab === 'sunk'" @click="mobileTab = 'sunk'; HAPTIC.tap()">Versenkt ({{ store.sunkLog.length }})</button>
     </div>
 
     <div class="radio-station">
-      <section class="panel col-radio" :class="{ 'is-active': mobileTab === 'radio' }">
-        <div class="panel-title">
-          <span>Funkraum · Eingang</span>
-          <button type="button" class="report-btn touch-btn" @click="sendReport">
-            <q-icon name="send" size="16px" />
-            <span>Standortmeldung</span>
-          </button>
-        </div>
-        <div class="list">
-          <div v-if="!store.radioLog.length" class="empty text-muted">Noch kein Funkverkehr.</div>
-          <article
-            v-for="m in store.radioLog"
-            :key="m.id"
-            class="msg"
-            :class="[m.kind, { high: m.priority === 'high' && !m.decrypted }]"
-          >
-            <header>
-              <span class="mono">{{ m.header }}</span>
-              <span class="text-muted mono">{{ formatShortDateTime(m.timeMs) }}</span>
-            </header>
-            <pre v-if="decoding[m.id] != null" class="plain decoding">{{ decoding[m.id] }}</pre>
-            <pre v-else-if="m.decrypted" class="plain">{{ m.plainText }}</pre>
-            <pre v-else class="cipher">{{ m.cipherText }}</pre>
-            <footer>
-              <button
-                v-if="!m.decrypted"
-                type="button"
-                class="action-btn amber touch-btn"
-                :disabled="decoding[m.id] != null"
-                @click="decrypt(m)"
-              >
-                <q-icon name="key" size="18px" />
-                <span>{{ decoding[m.id] != null ? 'Entschlüsselt …' : 'Entschlüsseln' }}</span>
-              </button>
-              <template v-if="m.decrypted && m.marker">
-                <q-toggle
-                  color="red"
-                  :model-value="m.markerVisible"
-                  label="Auf Karte"
-                  @update:model-value="(v) => { store.toggleMarker(m.id, v); HAPTIC.tap() }"
-                />
-                <button type="button" class="action-btn map touch-btn" @click="showOnMap(m)">
-                  <q-icon name="place" size="18px" />
-                  <span>{{ m.marker.grid }} zeigen</span>
+      <div class="col-left" :class="{ 'is-active': mobileTab === 'radio' || mobileTab === 'records' }">
+        <section class="panel col-radio" :class="{ 'is-active': mobileTab === 'radio' }">
+          <div class="panel-title">
+            <span>Funkraum · Eingang</span>
+            <button type="button" class="report-btn touch-btn" @click="sendReport">
+              <q-icon name="send" size="16px" />
+              <span>Standortmeldung</span>
+            </button>
+          </div>
+          <div class="list">
+            <div v-if="!store.radioLog.length" class="empty text-muted">Noch kein Funkverkehr.</div>
+            <article
+              v-for="m in store.radioLog"
+              :key="m.id"
+              class="msg"
+              :class="[m.kind, { high: m.priority === 'high' && !m.decrypted }]"
+            >
+              <header>
+                <span class="mono">{{ m.header }}</span>
+                <span class="text-muted mono">{{ formatShortDateTime(m.timeMs) }}</span>
+              </header>
+              <pre v-if="decoding[m.id] != null" class="plain decoding">{{ decoding[m.id] }}</pre>
+              <pre v-else-if="m.decrypted" class="plain">{{ m.plainText }}</pre>
+              <pre v-else class="cipher">{{ m.cipherText }}</pre>
+              <footer>
+                <button
+                  v-if="!m.decrypted"
+                  type="button"
+                  class="action-btn amber touch-btn"
+                  :disabled="decoding[m.id] != null"
+                  @click="decrypt(m)"
+                >
+                  <q-icon name="key" size="18px" />
+                  <span>{{ decoding[m.id] != null ? 'Entschlüsselt …' : 'Entschlüsseln' }}</span>
                 </button>
-              </template>
-            </footer>
-          </article>
-        </div>
-      </section>
+                <template v-if="m.decrypted && m.marker">
+                  <q-toggle
+                    color="red"
+                    :model-value="m.markerVisible"
+                    label="Auf Karte"
+                    @update:model-value="(v) => { store.toggleMarker(m.id, v); HAPTIC.tap() }"
+                  />
+                  <button type="button" class="action-btn map touch-btn" @click="showOnMap(m)">
+                    <q-icon name="place" size="18px" />
+                    <span>{{ m.marker.grid }} zeigen</span>
+                  </button>
+                </template>
+              </footer>
+            </article>
+          </div>
+        </section>
 
-      <div class="col-right" :class="{ 'is-active': mobileTab !== 'radio' }">
+        <GramophonePanel class="col-gramo" :class="{ 'is-active': mobileTab === 'records' }" />
+      </div>
+
+      <div class="col-right" :class="{ 'is-active': mobileTab === 'ktb' || mobileTab === 'sunk' }">
         <section class="panel ktb" :class="{ 'is-active': mobileTab === 'ktb' }">
           <div class="panel-title">Kriegstagebuch</div>
           <div class="list">
@@ -156,7 +162,7 @@ const levelIcon = { info: 'notes', warn: 'warning', alarm: 'campaign', contact: 
 .radio-wrap { display: flex; flex-direction: column; height: 100%; }
 .portrait-tabs {
   display: none;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(4, 1fr);
   gap: 6px;
   padding: 8px 10px 0;
 }
@@ -188,6 +194,7 @@ const levelIcon = { info: 'notes', warn: 'warning', alarm: 'campaign', contact: 
   padding: 10px max(10px, var(--safe-right)) 10px max(10px, var(--safe-left));
 }
 .panel { display: flex; flex-direction: column; min-height: 0; }
+.col-left { display: grid; grid-template-rows: minmax(0, 1.15fr) minmax(0, 1fr); gap: 10px; min-height: 0; }
 .col-right { display: grid; grid-template-rows: 3fr 2fr; gap: 10px; min-height: 0; }
 .list { overflow-y: auto; overscroll-behavior: contain; padding: 10px; flex: 1; }
 .empty { padding: 14px; font-size: 13px; }
@@ -257,11 +264,14 @@ td { padding: 7px 4px; border-bottom: 1px solid var(--line); }
 @media (max-width: 840px) {
   .portrait-tabs { display: grid; }
   .radio-station { grid-template-columns: 1fr; }
+  .col-left:not(.is-active),
   .col-radio:not(.is-active),
+  .col-gramo:not(.is-active),
   .col-right:not(.is-active),
   .ktb:not(.is-active),
   .sunk:not(.is-active) { display: none; }
+  .col-left.is-active,
   .col-right.is-active { display: flex; flex-direction: column; }
-  .ktb.is-active, .sunk.is-active { flex: 1; }
+  .col-radio.is-active, .col-gramo.is-active, .ktb.is-active, .sunk.is-active { flex: 1; }
 }
 </style>

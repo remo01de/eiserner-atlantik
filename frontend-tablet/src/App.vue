@@ -179,6 +179,9 @@ const redLightActive = computed(() => store.ui.redLight || store.ui.alarm === 'a
 watchEffect(() => {
   document.documentElement.dataset.lighting = redLightActive.value ? 'red' : 'normal'
 })
+watchEffect(() => {
+  audio.setHydrophoneListening(store.ui.station === 'hydrophone')
+})
 
 // Native Top-Layer-Schublade schließen, sobald ein modaler Spiel-Dialog öffnet
 watch([gameOver, patrolSummary, menuOpen, leaderboardOpen, manualOpen], ([over, summary, menu, lb, manual]) => {

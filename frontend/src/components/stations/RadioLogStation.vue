@@ -3,6 +3,7 @@ import { onBeforeUnmount, reactive } from 'vue'
 import { useGameStore } from '../../stores/gameStore.js'
 import { sendStatusReport } from '../../engine/AiDirector.js'
 import { formatBrt, formatShortDateTime } from '../../utils/format.js'
+import GramophonePanel from '../radio/GramophonePanel.vue'
 
 const store = useGameStore()
 const decoding = reactive({}) // id -> angezeigter Text während der Entschlüsselung
@@ -45,45 +46,49 @@ const levelIcon = { info: 'notes', warn: 'warning', alarm: 'campaign', contact: 
 
 <template>
   <div class="radio-station">
-    <section class="panel col-radio">
-      <div class="panel-title">
-        <span>Funkraum · Eingang</span>
-        <q-btn
-          dense unelevated size="sm" color="blue-grey-9" icon="send" label="Standortmeldung senden"
-          @click="sendStatusReport(store)"
-        />
-      </div>
-      <div class="list">
-        <div v-if="!store.radioLog.length" class="empty text-muted">Noch kein Funkverkehr.</div>
-        <article
-          v-for="m in store.radioLog"
-          :key="m.id"
-          class="msg"
-          :class="[m.kind, { high: m.priority === 'high' && !m.decrypted }]"
-        >
-          <header>
-            <span class="mono">{{ m.header }}</span>
-            <span class="text-muted mono">{{ formatShortDateTime(m.timeMs) }}</span>
-          </header>
-          <pre v-if="decoding[m.id] != null" class="plain decoding">{{ decoding[m.id] }}</pre>
-          <pre v-else-if="m.decrypted" class="plain">{{ m.plainText }}</pre>
-          <pre v-else class="cipher">{{ m.cipherText }}</pre>
-          <footer>
-            <q-btn
-              v-if="!m.decrypted" dense flat size="sm" color="amber" icon="key" label="Entschlüsseln"
-              :loading="decoding[m.id] != null" @click="decrypt(m)"
-            />
-            <template v-if="m.decrypted && m.marker">
-              <q-toggle
-                dense size="xs" color="red" :model-value="m.markerVisible" label="Auf Karte markieren"
-                @update:model-value="(v) => store.toggleMarker(m.id, v)"
+    <div class="col-left">
+      <section class="panel col-radio">
+        <div class="panel-title">
+          <span>Funkraum · Eingang</span>
+          <q-btn
+            dense unelevated size="sm" color="blue-grey-9" icon="send" label="Standortmeldung senden"
+            @click="sendStatusReport(store)"
+          />
+        </div>
+        <div class="list">
+          <div v-if="!store.radioLog.length" class="empty text-muted">Noch kein Funkverkehr.</div>
+          <article
+            v-for="m in store.radioLog"
+            :key="m.id"
+            class="msg"
+            :class="[m.kind, { high: m.priority === 'high' && !m.decrypted }]"
+          >
+            <header>
+              <span class="mono">{{ m.header }}</span>
+              <span class="text-muted mono">{{ formatShortDateTime(m.timeMs) }}</span>
+            </header>
+            <pre v-if="decoding[m.id] != null" class="plain decoding">{{ decoding[m.id] }}</pre>
+            <pre v-else-if="m.decrypted" class="plain">{{ m.plainText }}</pre>
+            <pre v-else class="cipher">{{ m.cipherText }}</pre>
+            <footer>
+              <q-btn
+                v-if="!m.decrypted" dense flat size="sm" color="amber" icon="key" label="Entschlüsseln"
+                :loading="decoding[m.id] != null" @click="decrypt(m)"
               />
-              <q-btn dense flat size="sm" color="red-4" icon="place" :label="m.marker.grid" @click="showOnMap(m)" />
-            </template>
-          </footer>
-        </article>
-      </div>
-    </section>
+              <template v-if="m.decrypted && m.marker">
+                <q-toggle
+                  dense size="xs" color="red" :model-value="m.markerVisible" label="Auf Karte markieren"
+                  @update:model-value="(v) => store.toggleMarker(m.id, v)"
+                />
+                <q-btn dense flat size="sm" color="red-4" icon="place" :label="m.marker.grid" @click="showOnMap(m)" />
+              </template>
+            </footer>
+          </article>
+        </div>
+      </section>
+
+      <GramophonePanel />
+    </div>
 
     <div class="col-right">
       <section class="panel ktb">
@@ -125,6 +130,7 @@ const levelIcon = { info: 'notes', warn: 'warning', alarm: 'campaign', contact: 
 <style scoped>
 .radio-station { display: grid; grid-template-columns: minmax(420px, 1fr) minmax(380px, 1fr); gap: 8px; padding: 8px; height: 100%; }
 .panel { display: flex; flex-direction: column; min-height: 0; }
+.col-left { display: grid; grid-template-rows: minmax(0, 1.15fr) minmax(0, 1fr); gap: 8px; min-height: 0; }
 .col-right { display: grid; grid-template-rows: 3fr 2fr; gap: 8px; min-height: 0; }
 .list { overflow-y: auto; padding: 8px; flex: 1; }
 .empty { padding: 12px; font-size: 12px; }

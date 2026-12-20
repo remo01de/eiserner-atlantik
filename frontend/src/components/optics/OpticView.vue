@@ -63,12 +63,13 @@ const headHeight = computed(() => 13 + 1.5 * store.optics.periscopeExtension - s
 
 function getView() {
   return {
+    optic: optic.value,
     yaw: trueBearing.value,
     yawRel: yaw.value,
     pitch: optic.value === 'bridge' ? pitch.value : 0,
     fov: fov.value,
     span: span.value,
-    height: optic.value === 'bridge' ? 5.6 : optic.value === 'gun' ? GUN.height : headHeight.value,
+    height: optic.value === 'bridge' ? 5.65 : optic.value === 'gun' ? GUN.height : headHeight.value,
     bob: optic.value === 'bridge' || optic.value === 'gun',
     visibilityMeters: Math.max(600, store.environment.ownVisualRangeNm * 1852 * 1.3),
     stadimeterAngle: optic.value === 'periscope' && store.optics.stadimeter ? store.optics.stadimeterAngle : 0,

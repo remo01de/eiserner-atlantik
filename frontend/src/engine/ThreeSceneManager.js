@@ -11,6 +11,7 @@ import { createSky, skyColors } from './three/sky.js'
 import { AdaptiveRenderScale } from './three/renderScale.js'
 import { CoastTerrain } from './three/coastTerrain.js'
 import { buildShipModel, disposeShipModel } from './three/shipModels.js'
+import { buildOwnUboatModel, OWN_UBOAT } from './three/uboatModel.js'
 import { EffectsManager, ShipFire, TorpedoWake } from './three/effects.js'
 import { PERIOD, waveHeightAt, waveParams, waveSlopeAt } from './three/waves.js'
 
@@ -50,6 +51,14 @@ class ThreeSceneManager {
     scene.add(this.sky.mesh, this.sky.stars)
     this.ocean = createOcean()
     scene.add(this.ocean.mesh)
+    this.ownBoat = buildOwnUboatModel()
+    this.ownBoat.group.visible = false
+    scene.add(this.ownBoat.group)
+    this._boatEuler = new THREE.Euler(0, 0, 0, 'YXZ')
+    this._lookEuler = new THREE.Euler(0, 0, 0, 'YXZ')
+    this._boatQuat = new THREE.Quaternion()
+    this._lookQuat = new THREE.Quaternion()
+    this._camOffset = new THREE.Vector3()
     this.coast = new CoastTerrain(scene)
 
     this.sun = new THREE.DirectionalLight(0xffffff, 2)
@@ -159,26 +168,51 @@ class ThreeSceneManager {
     ou.uFoam.value = Math.min(1, Math.max(0, (w.windSpeedKnots - 10) / 20))
     const waveAt = (x, z) => waveHeightAt(this.waves, x + worldEast, -z + worldNorth, this.time)
 
-    // --- Kamera ----------------------------------------------------------
+    // --- Kamera & eigenes Boot ------------------------------------------
     const cam = this.camera
     const water = waveAt(0, 0)
+    const showOwnBoat = view.optic === 'bridge' || view.optic === 'gun'
     let camY = view.height
-    let wavePitch = 0 // rad
-    let roll = 0 // rad
     if (view.bob) {
       // Boot hebt und senkt sich mit der See, stampft und rollt.
-      // Je nach Blickrichtung wirkt Stampfen als Nicken bzw. Rollen als Kippen.
       const slope = waveSlopeAt(this.waves, worldEast, worldNorth, this.time)
       const h = u.heading * DEG
       const along = Math.atan(slope.sx * Math.sin(h) + slope.sy * Math.cos(h)) * 0.6
       const across = Math.atan(slope.sx * Math.cos(h) - slope.sy * Math.sin(h)) * 0.6
-      const rel = (view.yawRel ?? 0) * DEG
-      camY += water * 0.7
-      wavePitch = along * Math.cos(rel) + across * Math.sin(rel)
-      roll = across * Math.cos(rel) - along * Math.sin(rel)
+      const heave = water * 0.7
+
+      this._boatEuler.set(along, -h, across, 'YXZ')
+      this._boatQuat.setFromEuler(this._boatEuler)
+      if (this.ownBoat) {
+        this.ownBoat.group.visible = showOwnBoat
+        if (showOwnBoat) {
+          this.ownBoat.group.position.set(0, heave, 0)
+          this.ownBoat.group.quaternion.copy(this._boatQuat)
+          this.ownBoat.update({ gunYaw: store.optics.gunYaw ?? 0, mode: view.optic })
+        }
+      }
+
+      const anchor = view.optic === 'gun' ? OWN_UBOAT.gunCam : view.optic === 'bridge' ? OWN_UBOAT.bridgeCam : null
+      if (anchor) {
+        this._camOffset.set(anchor.x, view.height, anchor.z).applyQuaternion(this._boatQuat)
+        cam.position.set(this._camOffset.x, heave + this._camOffset.y, this._camOffset.z)
+        this._lookEuler.set((view.pitch ?? 0) * DEG, -(view.yawRel ?? 0) * DEG, 0, 'YXZ')
+        this._lookQuat.setFromEuler(this._lookEuler)
+        cam.quaternion.copy(this._boatQuat).multiply(this._lookQuat)
+        camY = cam.position.y
+      } else {
+        const rel = (view.yawRel ?? 0) * DEG
+        camY += heave
+        const wavePitch = along * Math.cos(rel) + across * Math.sin(rel)
+        const roll = across * Math.cos(rel) - along * Math.sin(rel)
+        cam.position.set(0, camY, 0)
+        cam.rotation.set((view.pitch ?? 0) * DEG + wavePitch, -view.yaw * DEG, roll)
+      }
+    } else {
+      if (this.ownBoat) this.ownBoat.group.visible = false
+      cam.position.set(0, camY, 0)
+      cam.rotation.set((view.pitch ?? 0) * DEG, -view.yaw * DEG, 0)
     }
-    cam.position.set(0, camY, 0)
-    cam.rotation.set((view.pitch ?? 0) * DEG + wavePitch, -view.yaw * DEG, roll)
     const span = view.span ?? this.container.clientWidth
     const tanH = Math.tan((view.fov * DEG) / 2)
     cam.fov = (2 * Math.atan(tanH * (this.container.clientHeight / span))) / DEG

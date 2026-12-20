@@ -1,5 +1,6 @@
 // Prozedurale Soundkulisse & Besatzungs-Sprachausgabe über die Web Audio API.
 // Mastering-Kette mit Soft-Saturation, Dynamik-Limiter, Tiefbass-Warmth und Ozean-/Rumpf-Hall.
+import { SHELLAC_RECORDS } from '../data/records.js'
 
 function noiseBuffer(ctx, seconds = 3, brown = true) {
   const len = Math.floor(ctx.sampleRate * seconds)
@@ -49,6 +50,24 @@ function reverbImpulse(ctx, seconds = 2.6, decay = 2.8) {
   return buf
 }
 
+/** Dezentes Schellack-Rauschen & feines Nadelknistern (78 U/min). */
+function crackleBuffer(ctx, seconds = 5) {
+  const len = Math.floor(ctx.sampleRate * seconds)
+  const buf = ctx.createBuffer(1, len, ctx.sampleRate)
+  const data = buf.getChannelData(0)
+  let lp = 0
+  for (let i = 0; i < len; i++) {
+    const white = Math.random() * 2 - 1
+    lp = lp * 0.86 + white * 0.14
+    let sample = lp * 0.045
+    const r = Math.random()
+    if (r < 0.00055) sample += (Math.random() * 2 - 1) * 0.42
+    else if (r < 0.0022) sample += (Math.random() * 2 - 1) * 0.14
+    data[i] = sample
+  }
+  return buf
+}
+
 const VOICE_COOLDOWNS = {
   alarm_dive: 3000,
   periscope_depth: 3000,
@@ -90,6 +109,26 @@ export class AudioEngine {
     this.voiceCurrent = null
     this.voiceCooldowns = new Map()
     this.voiceTimers = new Set()
+
+    // Bordgrammophon (78-U/min-Schellackplatten 1938–1941 im Funkraum)
+    this.recordBuffers = new Map()
+    this.recordLoading = new Map()
+    this.recordVolume = 0.65
+    this.recordState = {
+      trackId: SHELLAC_RECORDS[0].id,
+      playing: false,
+      loading: false,
+      pausedByAlarm: false,
+      duckedForHydrophone: false,
+      offsetSec: 0,
+      durationSec: 75,
+      startedAtCtx: 0,
+      error: null,
+    }
+    this.recordSource = null
+    this.recordCrackle = null
+    this.recordListeners = new Set()
+    this._recordToken = 0
   }
 
   /** Muss nach einer Nutzerinteraktion aufgerufen werden (Autoplay-Regeln). */
@@ -145,6 +184,23 @@ export class AudioEngine {
     this.voiceBus = ctx.createGain()
     this.voiceBus.gain.value = this.voiceEnabled ? 1.1 : 0
     this.voiceBus.connect(this.limiter)
+
+    // Bordgrammophon-Bus (Schellack-Trichter / Bakelit-Lautsprecher: warmes Bandpass-EQ)
+    this.gramophoneBus = ctx.createGain()
+    this.gramophoneBus.gain.value = this._targetGramophoneGain()
+    const gHp = ctx.createBiquadFilter()
+    gHp.type = 'highpass'
+    gHp.frequency.value = 210
+    const gLp = ctx.createBiquadFilter()
+    gLp.type = 'lowpass'
+    gLp.frequency.value = 3600
+    const gPresence = ctx.createBiquadFilter()
+    gPresence.type = 'peaking'
+    gPresence.frequency.value = 1150
+    gPresence.Q.value = 1.1
+    gPresence.gain.value = 3.0
+    this.gramophoneBus.connect(gHp).connect(gLp).connect(gPresence).connect(this.limiter)
+    this._crackleBuf = crackleBuffer(ctx, 5)
 
     // Häufigste Start-/Notfall-Durchsagen direkt im Hintergrund vorladen
     for (const id of ['new_patrol', 'alarm_dive', 'periscope_depth', 'surface', 'contact_visual', 'radio_incoming']) {
@@ -242,6 +298,7 @@ export class AudioEngine {
     if (this.ambienceBus && this.ctx) {
       this.ambienceBus.gain.setTargetAtTime(1, this.ctx.currentTime, 0.15)
     }
+    this._syncGramophoneGain(0.18)
   }
 
   _loadVoice(id) {
@@ -316,6 +373,7 @@ export class AudioEngine {
       if (!this.voiceCurrent && this.ambienceBus && this.ctx) {
         this.ambienceBus.gain.setTargetAtTime(1, this.ctx.currentTime, 0.25)
       }
+      if (!this.voiceCurrent) this._syncGramophoneGain(0.25)
       return
     }
     const next = this.voiceQueue.shift()
@@ -339,6 +397,7 @@ export class AudioEngine {
     if (this.ambienceBus) {
       this.ambienceBus.gain.setTargetAtTime(0.62, this.ctx.currentTime, 0.08)
     }
+    this._syncGramophoneGain(0.08)
     src.onended = () => {
       if (this.voiceCurrent === sentinel) {
         this.voiceCurrent = null
@@ -721,6 +780,7 @@ export class AudioEngine {
 
   /** Alarmklingel / Hupe beim Alarmtauchen. */
   alarm() {
+    if (this.recordState.playing || this.recordState.loading) this.pauseRecord({ byAlarm: true })
     if (!this.ctx) return
     const t0 = this.ctx.currentTime + 0.02
     for (let i = 0; i < 4; i++) {
@@ -751,5 +811,254 @@ export class AudioEngine {
       o.start(t)
       o.stop(t + 1.7)
     }
+  }
+
+  // --- Bordgrammophon (78-U/min-Schellackplatten 1938–1941) ----------------
+
+  _targetGramophoneGain() {
+    if (this.recordState.duckedForHydrophone) return 0
+    const voiceDuck = this.voiceCurrent ? 0.32 : 1
+    return this.recordVolume * 0.58 * voiceDuck
+  }
+
+  _syncGramophoneGain(tau = 0.08) {
+    if (!this.gramophoneBus || !this.ctx) return
+    this.gramophoneBus.gain.setTargetAtTime(this._targetGramophoneGain(), this.ctx.currentTime, tau)
+  }
+
+  _emitRecordState() {
+    const snap = this.getRecordState()
+    for (const fn of this.recordListeners) {
+      try {
+        fn(snap)
+      } catch {
+        // Listener-Fehler isolieren
+      }
+    }
+  }
+
+  onRecordState(fn) {
+    this.recordListeners.add(fn)
+    fn(this.getRecordState())
+    return () => this.recordListeners.delete(fn)
+  }
+
+  getRecordState() {
+    const s = this.recordState
+    let positionSec = s.offsetSec
+    if (s.playing && this.ctx) {
+      positionSec = Math.min(s.durationSec, Math.max(0, s.offsetSec + (this.ctx.currentTime - s.startedAtCtx)))
+    }
+    return {
+      trackId: s.trackId,
+      playing: s.playing,
+      loading: s.loading,
+      pausedByAlarm: s.pausedByAlarm,
+      duckedForHydrophone: s.duckedForHydrophone,
+      positionSec,
+      durationSec: s.durationSec,
+      volume: this.recordVolume,
+      error: s.error,
+    }
+  }
+
+  _stopRecordNodes() {
+    if (this.recordSource) {
+      this.recordSource.onended = null
+      try {
+        this.recordSource.stop()
+      } catch {
+        // bereits gestoppt
+      }
+      this.recordSource.disconnect()
+      this.recordSource = null
+    }
+    if (this.recordCrackle) {
+      try {
+        this.recordCrackle.stop()
+      } catch {
+        // bereits gestoppt
+      }
+      this.recordCrackle.disconnect()
+      this.recordCrackle = null
+    }
+  }
+
+  _needleDrop() {
+    if (!this.ctx || !this.gramophoneBus) return
+    const ctx = this.ctx
+    const t = ctx.currentTime + 0.01
+    // Kurzes dumpfes Aufsetzen der Grammophonnadel + feiner Rillen-Kratzer
+    const osc = ctx.createOscillator()
+    const g = ctx.createGain()
+    osc.type = 'sine'
+    osc.frequency.setValueAtTime(115, t)
+    osc.frequency.exponentialRampToValueAtTime(42, t + 0.055)
+    g.gain.setValueAtTime(0.001, t)
+    g.gain.linearRampToValueAtTime(0.28, t + 0.004)
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.08)
+    osc.connect(g).connect(this.gramophoneBus)
+    osc.start(t)
+    osc.stop(t + 0.09)
+  }
+
+  _loadRecord(track) {
+    if (!this.ctx || typeof fetch !== 'function') return Promise.resolve(null)
+    if (this.recordBuffers.has(track.id)) return Promise.resolve(this.recordBuffers.get(track.id))
+    if (this.recordLoading.has(track.id)) return this.recordLoading.get(track.id)
+    const p = fetch(track.file)
+      .then((res) => (res.ok ? res.arrayBuffer() : null))
+      .then((arr) => (arr && this.ctx ? this.ctx.decodeAudioData(arr) : null))
+      .then((buf) => {
+        if (buf) this.recordBuffers.set(track.id, buf)
+        this.recordLoading.delete(track.id)
+        return buf
+      })
+      .catch(() => {
+        this.recordLoading.delete(track.id)
+        return null
+      })
+    this.recordLoading.set(track.id, p)
+    return p
+  }
+
+  async playRecord(trackId = this.recordState.trackId, { resume = false } = {}) {
+    const track = SHELLAC_RECORDS.find((r) => r.id === trackId) ?? SHELLAC_RECORDS[0]
+    this.init()
+    const token = ++this._recordToken
+    const sameTrack = this.recordState.trackId === track.id
+    const startOffset = resume && sameTrack ? this.recordState.offsetSec : 0
+    this._stopRecordNodes()
+    this.recordState.trackId = track.id
+    this.recordState.offsetSec = startOffset
+    this.recordState.pausedByAlarm = false
+    this.recordState.error = null
+
+    if (!this.ctx) {
+      this.recordState.playing = false
+      this.recordState.loading = false
+      this._emitRecordState()
+      return false
+    }
+    if (this.ctx.state === 'suspended') this.ctx.resume()
+
+    this.recordState.loading = !this.recordBuffers.has(track.id)
+    this.recordState.playing = false
+    this._emitRecordState()
+
+    const buf = await this._loadRecord(track)
+    if (token !== this._recordToken) return false
+    this.recordState.loading = false
+    if (!buf || !this.ctx || !this.gramophoneBus) {
+      this.recordState.error = 'Schallplatte konnte nicht geladen werden.'
+      this._emitRecordState()
+      return false
+    }
+
+    const offset = Math.min(Math.max(0, startOffset), Math.max(0, buf.duration - 0.1))
+    const src = this.ctx.createBufferSource()
+    src.buffer = buf
+    src.connect(this.gramophoneBus)
+
+    const crackle = this.ctx.createBufferSource()
+    crackle.buffer = this._crackleBuf
+    crackle.loop = true
+    const crackleGain = this.ctx.createGain()
+    crackleGain.gain.value = 0.24
+    crackle.connect(crackleGain).connect(this.gramophoneBus)
+
+    this._needleDrop()
+    this._syncGramophoneGain(0.05)
+
+    this.recordSource = src
+    this.recordCrackle = crackle
+    this.recordState.playing = true
+    this.recordState.offsetSec = offset
+    this.recordState.durationSec = buf.duration
+    this.recordState.startedAtCtx = this.ctx.currentTime
+
+    src.onended = () => {
+      if (token !== this._recordToken || !this.recordState.playing) return
+      this._stopRecordNodes()
+      this.recordState.playing = false
+      this.recordState.offsetSec = 0
+      // Nächste Schellackplatte im Plattenkoffer auflegen
+      this.nextRecord()
+    }
+
+    crackle.start(0)
+    src.start(0, offset)
+    this._emitRecordState()
+    return true
+  }
+
+  pauseRecord({ byAlarm = false } = {}) {
+    if (this.recordState.playing && this.ctx) {
+      this.recordState.offsetSec = Math.min(
+        this.recordState.durationSec,
+        Math.max(0, this.recordState.offsetSec + (this.ctx.currentTime - this.recordState.startedAtCtx)),
+      )
+    }
+    this._recordToken++
+    this._stopRecordNodes()
+    this.recordState.playing = false
+    this.recordState.loading = false
+    this.recordState.pausedByAlarm = byAlarm
+    this._emitRecordState()
+  }
+
+  stopRecord() {
+    this._recordToken++
+    this._stopRecordNodes()
+    this.recordState.playing = false
+    this.recordState.loading = false
+    this.recordState.pausedByAlarm = false
+    this.recordState.offsetSec = 0
+    this._emitRecordState()
+  }
+
+  toggleRecord(trackId = this.recordState.trackId) {
+    if (trackId === this.recordState.trackId && this.recordState.playing) {
+      this.pauseRecord()
+      return false
+    }
+    const resume = trackId === this.recordState.trackId && this.recordState.offsetSec > 0
+    return this.playRecord(trackId, { resume })
+  }
+
+  nextRecord() {
+    const idx = SHELLAC_RECORDS.findIndex((r) => r.id === this.recordState.trackId)
+    const next = SHELLAC_RECORDS[(idx + 1 + SHELLAC_RECORDS.length) % SHELLAC_RECORDS.length]
+    return this.playRecord(next.id, { resume: false })
+  }
+
+  prevRecord() {
+    const idx = SHELLAC_RECORDS.findIndex((r) => r.id === this.recordState.trackId)
+    const prev = SHELLAC_RECORDS[(idx - 1 + SHELLAC_RECORDS.length) % SHELLAC_RECORDS.length]
+    return this.playRecord(prev.id, { resume: false })
+  }
+
+  seekRecord(sec) {
+    const clamped = Math.max(0, Math.min(this.recordState.durationSec, sec))
+    this.recordState.offsetSec = clamped
+    if (this.recordState.playing) {
+      this.playRecord(this.recordState.trackId, { resume: true })
+    } else {
+      this._emitRecordState()
+    }
+  }
+
+  setRecordVolume(vol) {
+    this.recordVolume = Math.max(0, Math.min(1, Number(vol) || 0))
+    this._syncGramophoneGain(0.05)
+    this._emitRecordState()
+  }
+
+  setHydrophoneListening(on) {
+    const next = !!on
+    if (this.recordState.duckedForHydrophone === next) return
+    this.recordState.duckedForHydrophone = next
+    this._syncGramophoneGain(0.12)
+    this._emitRecordState()
   }
 }
