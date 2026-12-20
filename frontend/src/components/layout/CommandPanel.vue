@@ -264,6 +264,16 @@ function statusMeta(status) {
           </div>
 
           <section class="camp-box q-mt-sm">
+            <div class="label">Gefechtsauswertung ({{ store.campaign.patrolNumber }}. Feindfahrt)</div>
+            <div class="stats-grid mono q-mt-xs">
+              <div><span class="text-muted">Torpedos</span><span>{{ store.campaign.patrolStats?.torpedoesFired ?? 0 }} los · {{ store.campaign.patrolStats?.torpedoHits ?? 0 }} Tr. · {{ store.campaign.patrolStats?.torpedoDuds ?? 0 }} Vers.</span></div>
+              <div><span class="text-muted">Deckgeschütz</span><span>{{ store.campaign.patrolStats?.shellsFired ?? 0 }} Sch. · {{ store.campaign.patrolStats?.shellHits ?? 0 }} Tr.</span></div>
+              <div><span class="text-muted">Wasserbomben</span><span>{{ store.campaign.patrolStats?.depthChargesSurvived ?? 0 }} überstanden</span></div>
+              <div><span class="text-muted">Schäden</span><span>−{{ Math.round(store.campaign.patrolStats?.hullDamageTaken ?? 0) }} % Rumpf · {{ store.campaign.patrolStats?.subsystemHits ?? 0 }} Anlagen</span></div>
+            </div>
+          </section>
+
+          <section class="camp-box q-mt-sm">
             <div class="label">Realismusgrad</div>
             <div class="realism-row">
               <button
@@ -493,5 +503,16 @@ function statusMeta(status) {
   background: rgba(34, 211, 238, 0.08);
   border: 1px solid rgba(34, 211, 238, 0.25);
   border-radius: 2px;
+}
+.stats-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 4px 14px;
+  font-size: 11px;
+}
+.stats-grid > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
 }
 </style>

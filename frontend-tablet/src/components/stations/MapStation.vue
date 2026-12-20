@@ -5,7 +5,7 @@ import { MapRenderer, MapView, estimateMarkerPosition } from '../../engine/MapRe
 import { isLand } from '../../data/coastline.js'
 import { bearingDeg, distanceNm, interceptSolution } from '../../utils/geo.js'
 import { gridLabel } from '../../utils/marineGrid.js'
-import { contactIcon, formatContactLine, formatCourse, formatDuration, formatLatLon, formatShortDateTime, formatTime } from '../../utils/format.js'
+import { contactIcon, formatContactLine, formatCourse, formatDuration, formatEta, formatLatLon, formatShortDateTime, formatTime } from '../../utils/format.js'
 import { tdcPreviewTracks } from '../../engine/TorpedoSystem.js'
 import { DEPTH, getRealism, ordersFor } from '../../engine/uboatSpecs.js'
 import { HAPTIC } from '../../utils/haptics.js'
@@ -406,7 +406,7 @@ const waypointRows = computed(() => {
       idx: i,
       grid: gridLabel(wp.lat, wp.lon),
       distNm: cumNm,
-      etaClock: hours != null ? formatTime(store.campaign.worldTimeMs + hours * 3600000) : null,
+      etaClock: hours != null ? formatEta(store.campaign.worldTimeMs + hours * 3600000, store.campaign.worldTimeMs) : null,
     }
   })
 })

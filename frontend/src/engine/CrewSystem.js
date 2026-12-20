@@ -129,6 +129,7 @@ export function applyCombatSubsystemDamage(store, severity, source = 'Wasserbomb
     if (!u.repairTarget) u.repairTarget = id
   }
   if (damagedNames.length) {
+    if (store.campaign.patrolStats) store.campaign.patrolStats.subsystemHits += damagedNames.length
     store.addLog(`${source}: Anlagenschaden an ${damagedNames.join(', ')}.`, 'alarm')
   }
 

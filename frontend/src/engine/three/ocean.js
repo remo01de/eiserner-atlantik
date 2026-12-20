@@ -168,12 +168,12 @@ const fragmentShader = /* glsl */ `
     float nightLift = mix(0.14 + 0.14 * crest, 1.0, uDaylight);
     vec3 body = mix(uDeep, uShallow, crest * 0.68) * nightLift;
     // Leichte Unterwasser-Lichtstreuung (Subsurface) durch steile Wellenkämme bei Tageslicht
-    body += vec3(0.05, 0.16, 0.17) * smoothstep(0.55, 0.95, crest) * uDaylight * (0.4 + 0.6 * (1.0 - ndv));
+    body += vec3(0.06, 0.21, 0.22) * smoothstep(0.5, 0.94, crest) * uDaylight * (0.45 + 0.55 * (1.0 - ndv));
     vec3 col = mix(body, sky, fresnel);
 
     if (uSunStrength > 0.0) {
       float sunDot = max(dot(R, uSunDir), 0.0);
-      float spec = 2.2 * pow(sunDot, 380.0) + 0.38 * pow(sunDot, 85.0);
+      float spec = 2.8 * pow(sunDot, 340.0) + 0.62 * pow(sunDot, 55.0) + 0.11 * pow(sunDot, 14.0);
       col += uSunColor * spec * uSunStrength;
     }
     // Mondlichtreflexion (silberner Mondpfad auf den Wellenflanken bei Nacht)
@@ -183,10 +183,11 @@ const fragmentShader = /* glsl */ `
       col += uMoonColor * moonGlint * uMoonStrength;
     }
 
-    // Schaumkronen (Whitecaps) und windgezogene Schaumstreifen (Langmuir-Streifen)
-    float steepBoost = smoothstep(0.14, 0.42, vSteep);
-    float crestMask = smoothstep(0.64, 0.92, crest + steepBoost * 0.18) * uFoam;
-    float streakBase = smoothstep(0.28, 0.85, uFoam) * 0.32;
+    // Ausgeprägte Schaumkronen (Whitecaps) und windgezogene Schaumstreifen (Langmuir-Streifen)
+    float steepBoost = smoothstep(0.11, 0.38, vSteep);
+    float foamDrive = clamp(uFoam * 1.15 + 0.14 * uDaylight, 0.0, 1.0);
+    float crestMask = smoothstep(0.56, 0.88, crest + steepBoost * 0.24) * foamDrive;
+    float streakBase = smoothstep(0.2, 0.8, foamDrive) * 0.38;
     if (crestMask > 0.01 || streakBase > 0.01) {
       float foamAA = 1.0 - smoothstep(0.08, 0.48, footprint * 0.14);
       float foamVal = 0.0;
@@ -194,18 +195,18 @@ const fragmentShader = /* glsl */ `
         vec2 wPerp = vec2(-uWindDir.y, uWindDir.x);
         vec2 uvAlong = vec2(dot(vPlane, uWindDir), dot(vPlane, wPerp));
         vec2 drift = vec2(-uTime * 0.75, 0.0);
-        float n1 = foamNoise(uvAlong * vec2(0.11, 0.24) + drift * 0.35);
-        float n2 = foamNoise(uvAlong * vec2(0.32, 0.45) + drift + n1 * 1.4);
-        float patchMask = smoothstep(0.36, 0.76, n1 * 0.55 + n2 * 0.45);
+        float n1 = foamNoise(uvAlong * vec2(0.12, 0.26) + drift * 0.35);
+        float n2 = foamNoise(uvAlong * vec2(0.36, 0.52) + drift + n1 * 1.4);
+        float patchMask = smoothstep(0.3, 0.72, n1 * 0.52 + n2 * 0.48);
         // Windgezogene Schaumfäden
         float streakNoise = foamNoise(vec2(uvAlong.x * 0.025 - uTime * 0.06, uvAlong.y * 0.16 + n1 * 0.7));
-        float streaks = smoothstep(0.66, 0.86, streakNoise) * streakBase * (0.45 + 0.55 * crest);
-        foamVal = mix(crestMask * 0.32, clamp(crestMask * patchMask * 1.15 + streaks, 0.0, 1.0), foamAA);
+        float streaks = smoothstep(0.62, 0.84, streakNoise) * streakBase * (0.48 + 0.52 * crest);
+        foamVal = mix(crestMask * 0.38, clamp(crestMask * patchMask * 1.28 + streaks, 0.0, 1.0), foamAA);
       } else {
-        foamVal = crestMask * 0.32;
+        foamVal = crestMask * 0.38;
       }
-      vec3 foamCol = vec3(0.86, 0.90, 0.93) * (0.22 + 0.78 * uDaylight) + uMoonColor * (0.18 * uMoonStrength);
-      col = mix(col, foamCol, foamVal * 0.88);
+      vec3 foamCol = vec3(0.91, 0.94, 0.96) * (0.24 + 0.76 * uDaylight) + uSunColor * (0.12 * uSunStrength) + uMoonColor * (0.18 * uMoonStrength);
+      col = mix(col, foamCol, foamVal * 0.92);
     }
     col = mix(col, uFogColor, fog);
     writeColor(col);

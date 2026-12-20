@@ -70,14 +70,14 @@ function toggleRedLight() {
     <div class="cell plaque">
       <div class="plaque-inner">
         <span class="boat-id">{{ store.campaign.boatName }}</span>
-        <span class="boat-sub">{{ boatLabel }} · {{ store.campaign.patrolNumber }}. Fahrt</span>
+        <span class="boat-sub">{{ boatLabel }} · {{ store.campaign.patrolNumber }}. Fahrt · {{ store.gridLabel }}</span>
       </div>
     </div>
 
-    <div class="cell">
+    <div class="cell time-cell">
       <div class="label">Bordzeit</div>
       <div class="value mono dial-box">
-        <span>{{ formatDate(store.campaign.worldTimeMs) }}</span>
+        <span class="date-part">{{ formatDate(store.campaign.worldTimeMs) }}</span>
         <span class="text-cyan">{{ formatTime(store.campaign.worldTimeMs, true) }}</span>
       </div>
     </div>
@@ -114,12 +114,12 @@ function toggleRedLight() {
       <q-btn unelevated dense color="amber-9" text-color="black" size="sm" icon="anchor" :label="`Einlaufen: ${store.nearbyBase.name}`" @click="emit('endPatrol')" />
     </div>
 
-    <div class="cell">
+    <div class="cell brt-cell">
       <div class="label">Versenkt</div>
       <div class="value mono text-amber">{{ formatBrt(store.campaign.totalSunkBRT) }}</div>
     </div>
 
-    <div class="cell">
+    <div class="cell status-cell">
       <div class="label">Gefechtsstatus</div>
       <div class="alarm-chip" :class="alarm.cls">
         <i class="lamp" aria-hidden="true" />
@@ -342,9 +342,9 @@ function toggleRedLight() {
 
 @container statusbar (max-width: 1320px) {
   .cell { padding: 0 8px; }
-  .grid-cell { width: 68px; }
-  .weather-cell { width: 158px; }
-  .phase-text { min-width: 64px; }
+  .grid-cell { width: 64px; }
+  .weather-cell { width: 152px; }
+  .phase-text { min-width: 58px; }
   .plaque { padding: 4px 6px; }
   .plaque-inner { padding: 2px 9px; }
   .boat-id { font-size: 14px; letter-spacing: 0.14em; }
@@ -352,11 +352,29 @@ function toggleRedLight() {
   .vis-range { font-size: 10.5px; }
   .alarm-chip { font-size: 10.5px; padding: 2px 6px; }
 }
-@container statusbar (max-width: 1140px) {
-  .vis-range { display: none; }
-  .weather-cell { width: 102px; }
+@container statusbar (max-width: 1160px) {
+  .vis-range,
+  .grid-cell,
   .sw-text { display: none; }
-  .lamp-switch { min-inline-size: 26px; justify-content: center; padding: 0 5px; }
+  .weather-cell { width: auto; }
+  .phase-text { min-width: 0; }
+  .lamp-switch { min-inline-size: 28px; justify-content: center; padding: 0 6px; }
   .cell { padding: 0 6px; }
+}
+@container statusbar (max-width: 1040px) {
+  .weather-cell,
+  .boat-sub { display: none; }
+  .plaque-inner { padding: 4px 8px; }
+  .actions { gap: 2px; padding: 0 6px; }
+}
+@container statusbar (max-width: 860px) {
+  .date-part,
+  .brt-cell,
+  .cell .label { display: none; }
+  .alarm-chip { font-size: 10px; padding: 2px 5px; letter-spacing: 0.06em; }
+  .cell { padding: 0 5px; }
+}
+@media (max-width: 860px) {
+  .statusbar { min-height: 46px; }
 }
 </style>

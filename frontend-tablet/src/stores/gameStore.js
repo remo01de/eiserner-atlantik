@@ -19,6 +19,19 @@ function freshTubes(boatType = 'VIIC') {
   return freshTubesForBoat(boatType)
 }
 
+export function freshPatrolStats() {
+  return {
+    torpedoesFired: 0,
+    torpedoHits: 0,
+    torpedoDuds: 0,
+    shellsFired: 0,
+    shellHits: 0,
+    hullDamageTaken: 0,
+    depthChargesSurvived: 0,
+    subsystemHits: 0,
+  }
+}
+
 export const TIME_SCALES = [0, 1, 10, 60, 500, 2000]
 
 export const useGameStore = defineStore('game', {
@@ -32,6 +45,7 @@ export const useGameStore = defineStore('game', {
       rankId: 'oltzs',
       rankTitle: 'Oberleutnant zur See',
       decorations: [],
+      patrolStats: freshPatrolStats(),
       homePort: { name: 'Lorient', lat: 47.74, lon: -3.37 },
       totalSunkBRT: 0,
       worldTimeMs: Date.parse('1941-09-12T04:00:00Z'),
@@ -79,6 +93,7 @@ export const useGameStore = defineStore('game', {
       diveDelayUntilMs: null, // Tauchen wartet, bis die Geschützbedienung eingestiegen ist
       tdc: {
         selectedTube: 1,
+        targetShipId: null,
         targetName: null,
         targetBearing: 0,
         targetCourse: 90,
@@ -414,6 +429,7 @@ export const useGameStore = defineStore('game', {
       this.uboat.deckGun ??= freshDeckGun()
       this.uboat.waypointArrival ??= 'pause'
       this.uboat.tdc.sources ??= freshTdcSources()
+      if (this.uboat.tdc.targetShipId === undefined) this.uboat.tdc.targetShipId = null
       if (this.uboat.tdc.targetName === undefined) this.uboat.tdc.targetName = null
       this.uboat.tdc.salvoCount ??= 1
       this.uboat.tdc.salvoSpreadDeg ??= 2
@@ -430,6 +446,7 @@ export const useGameStore = defineStore('game', {
       this.campaign.rankId ??= r.id
       this.campaign.rankTitle ??= r.title
       this.campaign.decorations ??= []
+      this.campaign.patrolStats = { ...freshPatrolStats(), ...(this.campaign.patrolStats ?? {}) }
       this.uboat.crew = { ...freshCrew(), ...(this.uboat.crew ?? {}) }
       this.uboat.subsystems = { ...freshSubsystems(), ...(this.uboat.subsystems ?? {}) }
       if (this.uboat.repairTarget === undefined) this.uboat.repairTarget = null
@@ -535,7 +552,18 @@ export const useGameStore = defineStore('game', {
         error = err.message
         this.ui.backend = 'offline'
       }
-      const summary = { ships, brt, remote, result, error, base: base.name, patrol: this.campaign.patrolNumber }
+      const stats = { ...freshPatrolStats(), ...(this.campaign.patrolStats ?? {}) }
+      const summary = {
+        ships,
+        brt,
+        stats,
+        hullRemaining: Math.round(this.uboat.hullIntegrity),
+        remote,
+        result,
+        error,
+        base: base.name,
+        patrol: this.campaign.patrolNumber,
+      }
       this.addLog(`${this.campaign.boatName} in ${base.name} eingelaufen. ${this.campaign.patrolNumber}. Feindfahrt beendet: ${ships.length} Schiffe, ${brt.toLocaleString('de-DE')} BRT.`)
       this.startNextPatrol(base)
       return summary
@@ -546,6 +574,7 @@ export const useGameStore = defineStore('game', {
       c.worldTimeMs += REFIT_DAYS * 86400000
       c.startTimeMs = c.worldTimeMs
       c.homePort = { name: base.name, lat: base.lat, lon: base.lon }
+      c.patrolStats = freshPatrolStats()
       c.timeScale = 1
       const u = this.uboat
       const spec = getBoatSpec(c.boatType)
@@ -571,6 +600,7 @@ export const useGameStore = defineStore('game', {
       }
       evaluateCampaignProgress(this)
       u.tdc.hasData = false
+      u.tdc.targetShipId = null
       u.tdc.targetName = null
       u.tdc.sources = freshTdcSources()
       u.tdc.solution = null

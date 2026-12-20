@@ -58,10 +58,11 @@ const fragmentShader = /* glsl */ `
     float h = clamp(d.y, 0.0, 1.0);
     vec3 col = mix(uHorizon, uZenith, pow(h, 0.45));
 
-    // Sonne + atmosphärischer Lichthof
+    // Sonne + atmosphärischer Rayleigh/Mie-Lichthof am Taghimmel
     float s = max(dot(d, uSunDir), 0.0);
-    col += uSunColor * pow(s, 10.0) * 0.34 * uSunVisible * (1.0 - uCloudCover * 0.55);
-    col += uSunColor * smoothstep(0.99955, 0.99982, s) * 4.2 * uSunVisible * (1.0 - uFog * 0.8) * (1.0 - uCloudCover * 0.7);
+    float horizonGlow = pow(1.0 - h, 3.0) * pow(s, 3.0) * 0.28 * uSunVisible * (1.0 - uFog * 0.6);
+    col += uSunColor * (horizonGlow + pow(s, 9.0) * 0.36 * uSunVisible * (1.0 - uCloudCover * 0.45));
+    col += uSunColor * smoothstep(0.9995, 0.99982, s) * 4.6 * uSunVisible * (1.0 - uFog * 0.8) * (1.0 - uCloudCover * 0.65);
 
     // Mond + Mondhalo bei Nacht
     if (uMoonVisible > 0.01) {
@@ -71,29 +72,45 @@ const fragmentShader = /* glsl */ `
       col += uMoonColor * smoothstep(0.99968, 0.99988, m) * 2.6 * uMoonVisible * (1.0 - uFog * 0.85) * (1.0 - uCloudCover * 0.5);
     }
 
-    // Strukturierte, windgetriebene Wolkendecke (Tag, Dämmerung & mondbeschienene Nacht)
-    float cloudLit = max(smoothstep(0.02, 0.28, max(uHorizon.r, uHorizon.b)), uMoonVisible * 0.42);
-    float cloudFade = cloudLit * smoothstep(0.025, 0.21, h) * (1.0 - smoothstep(0.45, 0.88, uFog));
+    // Hohe Cirrus-Schleier (feine, windgezogene Höhenwolken bei Tag)
+    float dayLit = smoothstep(0.02, 0.28, max(uHorizon.r, uHorizon.b));
+    float cirrusFade = dayLit * smoothstep(0.05, 0.28, h) * (1.0 - smoothstep(0.4, 0.85, uFog));
+    if (cirrusFade > 0.005) {
+      vec2 wPerp = vec2(-uWindDir.y, uWindDir.x);
+      vec2 cp = d.xz / (h + 0.32);
+      vec2 cuv = vec2(dot(cp, uWindDir) * 0.65, dot(cp, wPerp) * 2.4) + vec2(uTime * 0.0018, 3.7);
+      float cirrus = smoothstep(0.54, 0.82, cloudFbm(cuv));
+      vec3 cirrusCol = mix(uHorizon * 1.2, vec3(0.98, 0.97, 0.95), 0.45) + uSunColor * (0.14 * pow(s, 4.0) * uSunVisible);
+      col = mix(col, cirrusCol, cirrus * cirrusFade * 0.34);
+    }
+
+    // Strukturierte, plastische Kumulus-/Stratocumulus-Wolkendecke mit gerichteter Sonnen-Schattierung
+    float cloudLit = max(dayLit, uMoonVisible * 0.42);
+    float cloudFade = cloudLit * smoothstep(0.02, 0.2, h) * (1.0 - smoothstep(0.45, 0.88, uFog));
     if (cloudFade > 0.005 && uCloudCover > 0.04) {
       vec2 drift = uWindDir * (uTime * 0.0045);
-      vec2 p = d.xz / (h + 0.22);
-      vec2 uv = p * vec2(1.45, 1.85) + drift + vec2(4.0, 11.0);
+      vec2 p = d.xz / (h + 0.21);
+      vec2 uv = p * vec2(1.4, 1.8) + drift + vec2(4.0, 11.0);
       float base = cloudFbm(uv);
-      float detail = cloudNoise(uv * 3.4 - drift * 1.8);
-      float density = base * 0.78 + detail * 0.22;
-      float threshold = mix(0.68, 0.32, uCloudCover);
-      float cover = smoothstep(threshold, threshold + 0.26, density);
-      // Dunkle Wolkenunterseiten bei Fronten, helle Kanten zur Sonne / zum Mond
-      float edgeLight = smoothstep(threshold, threshold + 0.36, density);
-      vec3 shadowCol = mix(uFogColor * 0.62, uZenith * 0.55, 0.35);
-      vec3 litCol = mix(uFogColor * 0.95, uHorizon * 1.32, edgeLight);
-      vec3 cloud = mix(shadowCol, litCol, edgeLight * (1.0 - uCloudCover * 0.32));
-      cloud += uSunColor * (0.22 * pow(s, 5.0) * uSunVisible * (1.0 - cover * 0.45));
+      float detail = cloudNoise(uv * 3.6 - drift * 1.8);
+      float density = base * 0.76 + detail * 0.24;
+      float threshold = mix(0.64, 0.3, uCloudCover);
+      float cover = smoothstep(threshold, threshold + 0.24, density);
+      // Gerichtete Selbstschattierung Richtung Sonne für helle Oberkanten & kühle Wolkenbasen
+      vec2 sunStep = normalize(uSunDir.xz + vec2(1e-4)) * 0.14;
+      float sunSample = cloudFbm(uv + sunStep);
+      float sunRim = clamp((density - sunSample) * 2.4 + 0.55, 0.0, 1.0);
+      float topLight = smoothstep(threshold, threshold + 0.34, density);
+      vec3 baseShadow = mix(uFogColor * 0.54, uZenith * 0.52, 0.42);
+      vec3 sunlitTop = mix(uHorizon * 1.24, vec3(0.99, 0.98, 0.95), 0.35 * dayLit);
+      vec3 cloud = mix(baseShadow, sunlitTop, clamp(topLight * 0.65 + sunRim * 0.45, 0.0, 1.0) * (1.0 - uCloudCover * 0.26));
+      // Silberner Sonnenrand (Forward Scattering) an Wolkenkanten
+      cloud += uSunColor * (0.38 * pow(s, 6.0) * uSunVisible * (1.0 - cover * 0.55));
       if (uMoonVisible > 0.01) {
         float m = max(dot(d, uMoonDir), 0.0);
         cloud += uMoonColor * (0.16 * pow(m, 6.0) * uMoonVisible);
       }
-      col = mix(col, cloud, cover * cloudFade * mix(0.62, 0.9, uCloudCover));
+      col = mix(col, cloud, cover * cloudFade * mix(0.68, 0.92, uCloudCover));
     }
 
     // Atmosphärischer Dunst am Horizont (erhält Nacht-Horizontkontrast für Schiffssilhouetten)

@@ -275,7 +275,8 @@ function sendToTdc() {
   tdcTakeOptics(store, trueBearing.value, useStadi ? stadiRange.value : undefined, {
     source: 'optic',
     rangeSource: 'stadimeter',
-    targetName: ident.value?.type ?? null,
+    targetShipId: target.value?.ship?.id ?? null,
+    targetName: target.value?.ship?.name && ident.value?.type ? `${target.value.ship.name} (${ident.value.type})` : (ident.value?.type ?? null),
   })
   store.addLog(`TVhRe: Peilung ${formatCourse(trueBearing.value)}${useStadi ? `, Entfernung ${Math.round(stadiRange.value)} m` : ''} übernommen.`)
 }

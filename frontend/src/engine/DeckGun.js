@@ -187,6 +187,7 @@ export function fireDeckGun(store) {
     impactAtMs: now + flight * 1000,
   })
   g.ammo--
+  if (store.campaign.patrolStats) store.campaign.patrolStats.shellsFired++
   g.nextShotMs = now + GUN.intervalMs
   emit('deckGunFire', { lat: store.uboat.lat, lon: store.uboat.lon, bearing })
   alertByGunfire(store)
@@ -217,6 +218,7 @@ function resolveShell(store, shell) {
   const impact = movePosition(shell.fromLat, shell.fromLon, shell.bearing, shell.range / METERS_PER_NM)
   if (result.hit) {
     const { entity, ship, pose } = result.hit
+    if (store.campaign.patrolStats) store.campaign.patrolStats.shellHits++
     applyShellHit(store, entity, ship, pose)
     emit('shellImpact', { lat: pose.lat, lon: pose.lon, hit: true, shipId: ship.id })
   } else {

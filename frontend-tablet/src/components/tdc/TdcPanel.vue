@@ -186,30 +186,32 @@ function fire() {
           Alle fluten
         </button>
       </div>
-      <div
-        v-for="t in store.uboat.tubes"
-        :key="t.id"
-        class="tube"
-        :class="{ selected: t.id === tdc.selectedTube }"
-        @click="store.selectTube(t.id); HAPTIC.tap()"
-      >
-        <span class="tname">{{ tubeName(t.id) }}</span>
-        <span class="tinfo">
-          <span>{{ t.location === 'bow' ? 'Bug' : 'Heck' }} · {{ t.type }}</span>
-          <span class="text-muted">{{ TORPEDO_SPECS[t.type].speedKnots }} kn · {{ reloadText(t) }}</span>
-        </span>
-        <span class="lamps">
-          <i :class="{ on: lamp(t).ready }" class="green" />
-          <i :class="{ on: lamp(t).flooding }" class="amber" />
-          <i :class="{ on: lamp(t).empty }" class="red" />
-        </span>
-        <span class="depth" @click.stop>
-          <button type="button" class="touch-btn" aria-label="Tiefe verringern" @click="store.setTubeDepth(t.id, t.depth - 1); HAPTIC.tap()">−</button>
-          <span class="mono d-val">{{ t.depth }}m</span>
-          <button type="button" class="touch-btn" aria-label="Tiefe erhöhen" @click="store.setTubeDepth(t.id, t.depth + 1); HAPTIC.tap()">+</button>
-        </span>
-        <button v-if="t.status === 'loaded'" type="button" class="flood touch-btn" @click.stop="store.floodTube(t.id); HAPTIC.detent()">Fluten</button>
-        <span v-else class="flood-spacer" />
+      <div class="tubes-list">
+        <div
+          v-for="t in store.uboat.tubes"
+          :key="t.id"
+          class="tube"
+          :class="{ selected: t.id === tdc.selectedTube }"
+          @click="store.selectTube(t.id); HAPTIC.tap()"
+        >
+          <span class="tname">{{ tubeName(t.id) }}</span>
+          <span class="tinfo">
+            <span>{{ t.location === 'bow' ? 'Bug' : 'Heck' }} · {{ t.type }}</span>
+            <span class="text-muted">{{ TORPEDO_SPECS[t.type].speedKnots }} kn · {{ reloadText(t) }}</span>
+          </span>
+          <span class="lamps">
+            <i :class="{ on: lamp(t).ready }" class="green" />
+            <i :class="{ on: lamp(t).flooding }" class="amber" />
+            <i :class="{ on: lamp(t).empty }" class="red" />
+          </span>
+          <span class="depth" @click.stop>
+            <button type="button" class="touch-btn" aria-label="Tiefe verringern" @click="store.setTubeDepth(t.id, t.depth - 1); HAPTIC.tap()">−</button>
+            <span class="mono d-val">{{ t.depth }}m</span>
+            <button type="button" class="touch-btn" aria-label="Tiefe erhöhen" @click="store.setTubeDepth(t.id, t.depth + 1); HAPTIC.tap()">+</button>
+          </span>
+          <button v-if="t.status === 'loaded'" type="button" class="flood touch-btn" @click.stop="store.floodTube(t.id); HAPTIC.detent()">Fluten</button>
+          <span v-else class="flood-spacer" />
+        </div>
       </div>
       <div class="lamp-legend"><i class="green on" /> Bereit <i class="amber on" /> Flutet <i class="red on" /> Leer</div>
     </div>
@@ -430,4 +432,30 @@ function fire() {
 }
 .fire-btn:disabled { background: #261616; color: #7a5c5a; border-color: #382020; cursor: not-allowed; box-shadow: none; }
 .run-row { display: flex; justify-content: space-between; font-size: 13px; padding: 3px 0; }
+
+@media (max-height: 860px), (max-width: 900px) {
+  .section { padding: 6px 10px; }
+  .hint-row { padding: 3px 10px; }
+  .hint { display: none; }
+  .tubes-list {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 5px;
+  }
+  .tube {
+    grid-template-columns: 24px 1fr auto;
+    grid-template-rows: auto auto;
+    gap: 3px 5px;
+    padding: 5px 6px;
+    margin-bottom: 0;
+  }
+  .tinfo { font-size: 11px; line-height: 1.15; min-width: 0; }
+  .tinfo span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .depth { grid-column: 1 / 3; }
+  .depth button { min-inline-size: 32px; min-block-size: 32px; font-size: 16px; }
+  .flood { grid-column: 3; min-inline-size: 54px; min-block-size: 32px; font-size: 11px; }
+  .flood-spacer { display: none; }
+  .lamp-legend { display: none; }
+  .fire-btn { min-block-size: 48px; font-size: 17px; }
+}
 </style>

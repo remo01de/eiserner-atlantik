@@ -371,6 +371,17 @@ watchEffect(() => {
             <tr v-for="(s, i) in patrolSummary.ships" :key="i"><td>{{ s.name }}</td><td class="text-muted">{{ s.type }}</td><td class="mono">{{ s.grid }}</td><td class="mono r">{{ s.brt.toLocaleString('de-DE') }}</td></tr>
           </table>
           <div class="mono q-mt-sm text-amber">Summe: {{ formatBrt(patrolSummary.brt) }}</div>
+          <div v-if="patrolSummary.stats" class="combat-stats q-mt-md">
+            <div class="label q-mb-xs">Gefechtsauswertung dieser Feindfahrt</div>
+            <div class="stat-grid mono">
+              <div><span class="text-muted">Torpedos verschossen</span><span>{{ patrolSummary.stats.torpedoesFired }}</span></div>
+              <div><span class="text-muted">Treffer / Versager</span><span>{{ patrolSummary.stats.torpedoHits }} / {{ patrolSummary.stats.torpedoDuds }}</span></div>
+              <div><span class="text-muted">Trefferquote</span><span>{{ patrolSummary.stats.torpedoesFired ? Math.round(((patrolSummary.stats.torpedoHits + patrolSummary.stats.torpedoDuds) / patrolSummary.stats.torpedoesFired) * 100) + ' %' : '–' }}</span></div>
+              <div><span class="text-muted">Geschütz (Schuss / Treffer)</span><span>{{ patrolSummary.stats.shellsFired }} / {{ patrolSummary.stats.shellHits }}</span></div>
+              <div><span class="text-muted">Wasserbomben überstanden</span><span>{{ patrolSummary.stats.depthChargesSurvived }}</span></div>
+              <div><span class="text-muted">Erhaltener Schaden / Rest</span><span>−{{ Math.round(patrolSummary.stats.hullDamageTaken) }} % / {{ patrolSummary.hullRemaining }} %</span></div>
+            </div>
+          </div>
           <div class="q-mt-md" style="font-size: 12px">
             <template v-if="patrolSummary.remote">
               Beim BdU verbucht. Gesamt: <span class="mono">{{ formatBrt(patrolSummary.result.totalBrt) }}</span> in {{ patrolSummary.result.patrolsCompleted }} {{ patrolSummary.result.patrolsCompleted === 1 ? 'Feindfahrt' : 'Feindfahrten' }}.
@@ -396,6 +407,9 @@ watchEffect(() => {
         <q-card-section class="mono" style="font-size: 12px">
           <div>{{ formatDateTime(store.campaign.worldTimeMs) }} · {{ store.gridLabel }}</div>
           <div>{{ patrolDays }} Tage in See · {{ formatBrt(store.campaign.totalSunkBRT) }} versenkt</div>
+          <div v-if="store.campaign.patrolStats" class="q-mt-xs text-muted">
+            Torpedos: {{ store.campaign.patrolStats.torpedoesFired }} ({{ store.campaign.patrolStats.torpedoHits }} Treffer, {{ store.campaign.patrolStats.torpedoDuds }} Versager) · Wasserbomben: {{ store.campaign.patrolStats.depthChargesSurvived }}
+          </div>
         </q-card-section>
         <q-card-actions align="right">
           <q-btn v-if="hasSave" flat color="blue-grey-4" label="Spielstand laden" @click="load" />
@@ -531,4 +545,7 @@ kbd {
 .sum { width: 100%; border-collapse: collapse; font-size: 12px; }
 .sum td { padding: 3px 4px; border-bottom: 1px solid var(--line); }
 .sum .r { text-align: right; }
+.combat-stats { padding: 8px 10px; background: var(--bg-deep); border: 1px solid var(--line); border-radius: 3px; }
+.stat-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 14px; font-size: 11.5px; }
+.stat-grid > div { display: flex; justify-content: space-between; gap: 8px; }
 </style>

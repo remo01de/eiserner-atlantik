@@ -10,8 +10,10 @@ import {
   updateCrewAndRepairs,
 } from '../src/engine/CrewSystem.js'
 import { updateWolfpack } from '../src/engine/WolfpackSystem.js'
-import { fireTorpedo, tdcAutoFill, tubeName } from '../src/engine/TorpedoSystem.js'
+import { fireTorpedo, tdcAutoFill, tubeName, updateTdc } from '../src/engine/TorpedoSystem.js'
+import { updateShips } from '../src/engine/DamageSystem.js'
 import { updateDirector } from '../src/engine/AiDirector.js'
+import { formatEta } from '../src/utils/format.js'
 
 describe('P3 Langzeitmotivation: Besatzung, Schäden, Kampagne, Wolfspack & Realismus', () => {
   beforeEach(() => {
@@ -113,12 +115,71 @@ describe('P3 Langzeitmotivation: Besatzung, Schäden, Kampagne, Wolfspack & Real
     expect(pack[0].lat !== startLat || pack[0].lon !== startLon).toBe(true)
   })
 
-  it('beschädigt Subsysteme gezielt bei schwerer Wasserbomben-Erschütterung', () => {
+  it('beschädigt Subsysteme gezielt bei schwerer Wasserbomben-Erschütterung und zählt Statistik mit', () => {
     const store = useGameStore()
     store.newGame()
     applyCombatSubsystemDamage(store, 0.85, 'Wasserbombe')
     const anyDamaged = Object.values(store.uboat.subsystems).some((s) => s.health < 100)
     expect(anyDamaged).toBe(true)
     expect(store.uboat.repairTarget).toBeTruthy()
+    expect(store.campaign.patrolStats.subsystemHits).toBeGreaterThan(0)
+  })
+
+  it('entfernt ein versenktes Schiff automatisch aus dem Vorhaltrechner (TVhRe)', () => {
+    const store = useGameStore()
+    store.newGame()
+    const ship = {
+      id: 's-halcyon',
+      name: 'Halcyon',
+      type: 'Stückgutfrachter',
+      brt: 6910,
+      mastHeight: 28,
+      state: 'sinking',
+      sinkProgress: 0.99,
+      sinkDurationMs: 1000,
+      lat: 51.21,
+      lon: -14.52,
+      course: 90,
+      speed: 0,
+    }
+    const entity = {
+      id: 'i-halcyon',
+      kind: 'independent',
+      name: 'Halcyon',
+      lat: 51.21,
+      lon: -14.52,
+      course: 90,
+      speed: 0,
+      ships: [ship],
+      escorts: [],
+    }
+    store.entities.push(entity)
+    tdcAutoFill(store, { entity, ship, pose: { lat: ship.lat, lon: ship.lon, course: 90, speed: 0 } })
+    expect(store.uboat.tdc.hasData).toBe(true)
+    expect(store.uboat.tdc.targetShipId).toBe('s-halcyon')
+
+    // Schiff versinkt vollständig -> TVhRe wird automatisch geleert
+    updateShips(store, 2)
+    updateTdc(store)
+    expect(store.uboat.tdc.hasData).toBe(false)
+    expect(store.uboat.tdc.targetShipId).toBeNull()
+    expect(store.uboat.tdc.solution).toBeNull()
+  })
+
+  it('zeigt bei mehrtägigen ETA-Prognosen das Datum mit an', () => {
+    const now = Date.parse('1941-09-14T10:00:00Z')
+    expect(formatEta(Date.parse('1941-09-14T18:30:00Z'), now)).toBe('18:30')
+    expect(formatEta(Date.parse('1941-09-17T06:15:00Z'), now)).toBe('17.09. 06:15')
+  })
+
+  it('erfasst abgefeuerte Torpedos in der Gefechtsauswertung', () => {
+    const store = useGameStore()
+    store.newGame()
+    store.uboat.tubes[0].status = 'ready'
+    store.uboat.tubes[1].status = 'ready'
+    store.setSalvo(2, 2)
+    const res = fireTorpedo(store)
+    expect(res.ok).toBe(true)
+    expect(store.campaign.patrolStats.torpedoesFired).toBe(2)
   })
 })

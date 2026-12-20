@@ -1,5 +1,5 @@
 // Trefferwirkung, Nachzügler, Untergang und Erfolgsmeldung.
-import { angleDiff, bearingDeg, movePosition, normalize360 } from '../utils/geo.js'
+import { angleDiff, bearingDeg, distanceNm, movePosition, normalize360 } from '../utils/geo.js'
 import { isLand, nearestSeaPoint } from '../data/coastline.js'
 import { gridLabel } from '../utils/marineGrid.js'
 import { sinkThreshold, isEscortType } from '../data/ships.js'
@@ -140,8 +140,29 @@ export function applyShellHit(store, entity, ship, pose) {
   return ship.state
 }
 
+function clearTdcIfSunkTarget(store, ship) {
+  const tdc = store.uboat?.tdc
+  if (!tdc?.hasData) return
+  const sameId = tdc.targetShipId && tdc.targetShipId === ship.id
+  const sameName = !tdc.targetShipId && !!(tdc.targetName && ship.name && tdc.targetName.includes(ship.name))
+  const nearAnchor =
+    !tdc.targetShipId &&
+    ship.lat != null &&
+    tdc.anchorLat != null &&
+    distanceNm(ship.lat, ship.lon, tdc.anchorLat, tdc.anchorLon) < 1.5
+  if (!sameId && !sameName && !nearAnchor) return
+  tdc.hasData = false
+  tdc.targetShipId = null
+  tdc.targetName = null
+  tdc.sources = { bearing: 'none', range: 'default', course: 'default', speed: 'default' }
+  tdc.solution = null
+  tdc.calculatedGyroAngle = 0
+  store.addLog(`TVhRe: Ziel ${ship.name} gesunken – Zielverfolgung beendet.`)
+}
+
 function creditSinking(store, entity, ship) {
   const escort = isEscortType(ship.type)
+  clearTdcIfSunkTarget(store, ship)
   if (ship.alliedHitBy) {
     store.contacts = store.contacts.filter((c) => c.entityId !== ship.id)
     store.addLog(

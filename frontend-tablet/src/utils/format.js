@@ -21,6 +21,21 @@ export function formatShortDateTime(ms) {
   return `${pad(d.getUTCDate())}.${pad(d.getUTCMonth() + 1)}. ${formatTime(ms)}`
 }
 
+/** Ankunftszeit: am selben Tag nur Uhrzeit (HH:MM), bei mehrtägigen Fahrten inkl. Datum (TT.MM. HH:MM). */
+export function formatEta(etaMs, nowMs) {
+  if (!Number.isFinite(etaMs)) return '–'
+  if (Number.isFinite(nowMs)) {
+    const a = new Date(etaMs)
+    const b = new Date(nowMs)
+    const sameDay =
+      a.getUTCFullYear() === b.getUTCFullYear() &&
+      a.getUTCMonth() === b.getUTCMonth() &&
+      a.getUTCDate() === b.getUTCDate()
+    if (sameDay) return formatTime(etaMs)
+  }
+  return formatShortDateTime(etaMs)
+}
+
 export function formatDuration(hours) {
   if (!Number.isFinite(hours)) return '–'
   const totalMin = Math.round(hours * 60)

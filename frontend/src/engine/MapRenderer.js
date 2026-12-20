@@ -5,7 +5,7 @@ import { DEG, distanceNm, movePosition } from '../utils/geo.js'
 import {
   CELL_LAT, CELL_LON, GRID_BOUNDS, GRID_COLS, GRID_ROWS, SQUARE_CODES, SUB_DIVISIONS, gridToLatLon,
 } from '../utils/marineGrid.js'
-import { formatShortDateTime, formatTime } from '../utils/format.js'
+import { formatEta, formatShortDateTime, formatTime } from '../utils/format.js'
 import { HYDROPHONE } from './uboatSpecs.js'
 
 const COLORS = {
@@ -387,7 +387,7 @@ export class MapRenderer {
       ctx.textAlign = 'left'
       if (spd > 0.3 && now != null) {
         const etaMs = now + (cumNm / spd) * 3600000
-        this.label(ctx, `ETA ${formatTime(etaMs)}`, p.x + 10, p.y, COLORS.waypoint, 10)
+        this.label(ctx, `ETA ${formatEta(etaMs, now)}`, p.x + 10, p.y, COLORS.waypoint, 10)
       }
     })
   }

@@ -177,28 +177,30 @@ const canFire = computed(() => tube.value?.status === 'ready' && store.uboat.dep
         <span class="label">Rohre · {{ store.uboat.reserveTorpedoes }} Reserve</span>
         <q-btn flat dense size="sm" color="cyan-4" label="Alle bewässern" @click="store.floodAllTubes()" />
       </div>
-      <div
-        v-for="t in store.uboat.tubes" :key="t.id"
-        class="tube" :class="{ selected: t.id === tdc.selectedTube }"
-        @click="store.selectTube(t.id)"
-      >
-        <span class="tname">{{ tubeName(t.id) }}</span>
-        <span class="tinfo">
-          <span>{{ t.location === 'bow' ? 'Bug' : 'Heck' }} · {{ t.type }}</span>
-          <span class="text-muted">{{ TORPEDO_SPECS[t.type].speedKnots }} kn · {{ reloadText(t) }}</span>
-        </span>
-        <span class="lamps">
-          <i :class="{ on: lamp(t).ready }" class="green" title="Bereit" />
-          <i :class="{ on: lamp(t).flooding }" class="amber" title="Flutet" />
-          <i :class="{ on: lamp(t).empty }" class="red" title="Leer" />
-        </span>
-        <span class="depth" @click.stop>
-          <button @click="store.setTubeDepth(t.id, t.depth - 1)">−</button>
-          <span class="mono">{{ t.depth }} m</span>
-          <button @click="store.setTubeDepth(t.id, t.depth + 1)">+</button>
-        </span>
-        <button v-if="t.status === 'loaded'" class="flood" @click.stop="store.floodTube(t.id)">Fluten</button>
-        <span v-else class="flood-spacer" />
+      <div class="tubes-list">
+        <div
+          v-for="t in store.uboat.tubes" :key="t.id"
+          class="tube" :class="{ selected: t.id === tdc.selectedTube }"
+          @click="store.selectTube(t.id)"
+        >
+          <span class="tname">{{ tubeName(t.id) }}</span>
+          <span class="tinfo">
+            <span>{{ t.location === 'bow' ? 'Bug' : 'Heck' }} · {{ t.type }}</span>
+            <span class="text-muted">{{ TORPEDO_SPECS[t.type].speedKnots }} kn · {{ reloadText(t) }}</span>
+          </span>
+          <span class="lamps">
+            <i :class="{ on: lamp(t).ready }" class="green" title="Bereit" />
+            <i :class="{ on: lamp(t).flooding }" class="amber" title="Flutet" />
+            <i :class="{ on: lamp(t).empty }" class="red" title="Leer" />
+          </span>
+          <span class="depth" @click.stop>
+            <button @click="store.setTubeDepth(t.id, t.depth - 1)">−</button>
+            <span class="mono">{{ t.depth }} m</span>
+            <button @click="store.setTubeDepth(t.id, t.depth + 1)">+</button>
+          </span>
+          <button v-if="t.status === 'loaded'" class="flood" @click.stop="store.floodTube(t.id)">Fluten</button>
+          <span v-else class="flood-spacer" />
+        </div>
       </div>
       <div class="lamp-legend"><i class="green on" /> Bereit <i class="amber on" /> Flutet <i class="red on" /> Leer</div>
     </div>
@@ -346,4 +348,40 @@ i.red { background: #e05246; color: #e05246; }
 .fire-btn:active:not(:disabled) { transform: translateY(1px); }
 .fire-btn:disabled { background: #261616; color: #7a5c5a; border-color: #382020; cursor: not-allowed; box-shadow: none; }
 .run-row { display: flex; justify-content: space-between; font-size: 12px; padding: 2px 0; }
+
+/* Kompakte Darstellung für 1024×768 & Tablets: alle Rohre ohne Scrollen im Blick */
+@media (max-height: 860px), (max-width: 1120px) {
+  .section { padding: 5px 10px; }
+  .readouts { gap: 3px 10px; }
+  .readouts > div { font-size: 12px; }
+  .sources { padding: 4px 10px; }
+  .src-table { font-size: 10.5px; }
+  .src-table td { padding: 1px 2px; }
+  .hint-row { padding: 2px 10px; }
+  .hint { display: none; }
+  .tubes-list {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 4px;
+  }
+  .tube {
+    grid-template-columns: 20px 1fr auto;
+    grid-template-rows: auto auto;
+    gap: 2px 5px;
+    padding: 4px 5px;
+    margin-bottom: 0;
+  }
+  .tname { font-size: 14px; }
+  .tinfo { font-size: 10px; line-height: 1.15; min-width: 0; }
+  .tinfo span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .lamps { gap: 3px; }
+  .lamps i { width: 8px; height: 8px; }
+  .depth { grid-column: 1 / 3; font-size: 10px; }
+  .depth button { height: 19px; width: 18px; }
+  .flood { grid-column: 3; height: 19px; padding: 0 5px; font-size: 10px; }
+  .flood-spacer { display: none; }
+  .lamp-legend { display: none; }
+  .salvo { padding: 5px 10px; }
+  .fire-btn { height: 42px; font-size: 15px; }
+}
 </style>

@@ -83,7 +83,7 @@ const commands = [
         <span class="label">Tiefe</span>
         <span class="mono" :class="store.uboat.depthMeters > crush ? 'text-red' : 'text-cyan'">{{ depthText }}</span>
       </div>
-      <div class="gauge" :title="lotTitle">
+      <div class="gauge lot-gauge" :title="lotTitle">
         <span class="label">Echolot</span>
         <span class="mono" :class="lotClass">{{ lotText }}</span>
       </div>
@@ -268,8 +268,58 @@ const commands = [
   .cmd { padding: 0 7px 0 5px; gap: 5px; }
   .cmd-label { font-size: 11px; letter-spacing: 0.04em; }
 }
-@container commandbar (max-width: 1080px) {
+@container commandbar (max-width: 1140px) {
   .tab { padding: 4px 7px 2px; }
+  .lot-gauge,
   .cmd-sub { display: none; }
+  .gauge { min-inline-size: 44px; }
+  .key { min-inline-size: 20px; min-block-size: 20px; font-size: 10.5px; }
+}
+@media (max-width: 960px) {
+  .commandbar {
+    flex-wrap: wrap;
+    min-height: 0;
+  }
+  .tabs {
+    flex: 1 0 100%;
+    order: 2;
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    border-top: 1px solid var(--line);
+  }
+  .tab {
+    min-inline-size: 0;
+    min-block-size: 44px;
+    align-items: center;
+    text-align: center;
+    padding: 4px 3px 3px;
+  }
+  .tab:last-child { border-right: none; }
+  .fkey { display: none; }
+  .tab-label {
+    font-size: 11px;
+    letter-spacing: 0.04em;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .fahrstand {
+    flex: 1 1 auto;
+    order: 1;
+    margin-left: 0;
+    border-left: none;
+    justify-content: flex-start;
+    gap: 10px;
+    padding: 4px 10px;
+  }
+  .commands {
+    flex: 0 1 auto;
+    order: 1;
+    padding: 4px 6px;
+  }
+  .cmd {
+    min-block-size: 36px;
+    padding: 0 7px 0 5px;
+  }
 }
 </style>

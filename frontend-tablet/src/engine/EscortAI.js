@@ -469,7 +469,9 @@ function gunfire(store, esc, dist) {
   const pHit = 0.05 + 0.3 * Math.pow(Math.max(0, 1 - dist / 4), 1.3)
   if (Math.random() < pHit) {
     const dmgScale = getRealism(store.campaign.realism).damageScale
-    u.hullIntegrity = Math.max(0, u.hullIntegrity - rand(3, 9) * dmgScale)
+    const hullLoss = rand(3, 9) * dmgScale
+    u.hullIntegrity = Math.max(0, u.hullIntegrity - hullLoss)
+    if (store.campaign.patrolStats) store.campaign.patrolStats.hullDamageTaken += hullLoss
     u.floodingRate += rand(2, 6) * dmgScale
     store.addLog('Granattreffer! Schäden am Turm und Druckkörper.', 'alarm')
     store.$audio?.voice?.('flooding', { priority: 2 })
@@ -497,16 +499,24 @@ function detonate(store, dc) {
   const now = store.campaign.worldTimeMs
   const dmgScale = getRealism(store.campaign.realism).damageScale
   let severity = 0
+  let hullLoss = 0
   if (d < DEPTH_CHARGE.lethalM) {
     severity = 1
-    u.hullIntegrity = Math.max(0, u.hullIntegrity - rand(45, 70) * dmgScale)
+    hullLoss = rand(45, 70) * dmgScale
+    u.hullIntegrity = Math.max(0, u.hullIntegrity - hullLoss)
     u.floodingRate += rand(30, 60) * dmgScale
   } else if (d < DEPTH_CHARGE.damageRadiusM) {
     const f = Math.pow(1 - (d - DEPTH_CHARGE.lethalM) / (DEPTH_CHARGE.damageRadiusM - DEPTH_CHARGE.lethalM), 2)
     severity = f
-    u.hullIntegrity = Math.max(0, u.hullIntegrity - 30 * f * rand(0.7, 1.3) * dmgScale)
+    hullLoss = 30 * f * rand(0.7, 1.3) * dmgScale
+    u.hullIntegrity = Math.max(0, u.hullIntegrity - hullLoss)
     u.floodingRate += 25 * f * rand(0.5, 1.5) * dmgScale
     u.batteryPercent = Math.max(0, u.batteryPercent - 8 * f * Math.random() * dmgScale)
+  }
+  const stats = store.campaign.patrolStats
+  if (stats) {
+    if (hullLoss > 0) stats.hullDamageTaken += hullLoss
+    if (d < 400 && u.hullIntegrity > 0) stats.depthChargesSurvived++
   }
   if (severity > 0.12) {
     applyCombatSubsystemDamage(store, severity, 'Wasserbombe')

@@ -28,8 +28,18 @@ export function freshTdcSources() {
 function ensureTdcMeta(tdc) {
   tdc.sources ??= freshTdcSources()
   if (tdc.targetName === undefined) tdc.targetName = null
+  if (tdc.targetShipId === undefined) tdc.targetShipId = null
   if (!Number.isFinite(tdc.salvoCount) || tdc.salvoCount < 1) tdc.salvoCount = 1
   if (!Number.isFinite(tdc.salvoSpreadDeg) || tdc.salvoSpreadDeg <= 0) tdc.salvoSpreadDeg = 2
+}
+
+function shipStillActive(store, shipId) {
+  for (const e of store.entities) {
+    if (e.kind !== 'convoy' && e.kind !== 'independent') continue
+    if (e.ships?.some((s) => s.id === shipId && !s.sunk)) return true
+    if (e.escorts?.some((s) => s.id === shipId && !s.sunk)) return true
+  }
+  return false
 }
 
 // ---------------------------------------------------------------------------
@@ -111,6 +121,11 @@ export function tdcTakeOptics(store, trueBearing, rangeMeters, meta = {}) {
   } else if (tdc.sources.range === 'none') {
     tdc.sources.range = 'default'
   }
+  if (meta.targetShipId !== undefined) {
+    tdc.targetShipId = meta.targetShipId
+  } else if (bearingSource === 'hydrophone') {
+    tdc.targetShipId = null
+  }
   if (meta.targetName !== undefined) {
     tdc.targetName = meta.targetName
   } else if (bearingSource === 'hydrophone') {
@@ -154,7 +169,8 @@ export function tdcAutoFill(store, target) {
   }
   const tdc = store.uboat.tdc
   ensureTdcMeta(tdc)
-  tdc.targetName = target.ship?.type ?? null
+  tdc.targetShipId = target.ship?.id ?? null
+  tdc.targetName = target.ship?.name && target.ship?.type ? `${target.ship.name} (${target.ship.type})` : (target.ship?.type ?? null)
   tdc.sources = { bearing: 'optic', range: 'auto', course: 'auto', speed: 'auto' }
   tdc.targetCourse = normalize360(target.pose.course)
   tdc.targetSpeedKnots = Math.round(target.pose.speed * 10) / 10
@@ -169,6 +185,7 @@ export function tdcAutoFill(store, target) {
 export function tdcClear(store) {
   const tdc = store.uboat.tdc
   tdc.hasData = false
+  tdc.targetShipId = null
   tdc.targetName = null
   tdc.sources = freshTdcSources()
   tdc.solution = null
@@ -239,6 +256,10 @@ export function updateTdc(store) {
   const u = store.uboat
   const tdc = u.tdc
   ensureTdcMeta(tdc)
+  if (tdc.hasData && tdc.targetShipId && !shipStillActive(store, tdc.targetShipId)) {
+    tdcClear(store)
+    return
+  }
   const tube = selectedTube(store)
   if (!tdc.hasData || !tube) {
     tdc.solution = null
@@ -388,6 +409,7 @@ export function fireTorpedo(store, opts = {}) {
     launchedNames.push(tubeName(t.id))
     lastTorpedo = torpedo
   }
+  if (store.campaign.patrolStats) store.campaign.patrolStats.torpedoesFired += n
 
   const gyro = normalize180(baseAim - launchHeading)
   const runText = sol?.valid ? ` Laufzeit ${Math.round(sol.runTimeSeconds)} s.` : ' Ohne Schusslösung (Geradeauslauf).'
@@ -479,13 +501,17 @@ export function updateTorpedoes(store, dt) {
     }
     if (hit) {
       const name = hit.ship.name
+      const stats = store.campaign.patrolStats
       if (t.runMeters < ARMING_DISTANCE_M) {
+        if (stats) stats.torpedoDuds++
         store.addLog(`Aufschlag an ${name} – Torpedo noch nicht scharf!`, 'warn')
         emit('dud', { lat: t.lat, lon: t.lon })
       } else if (Math.random() < DUD_RATE[t.type] * getRealism(store.campaign.realism).dudScale) {
+        if (stats) stats.torpedoDuds++
         store.addLog(`Torpedoversager! Aufschlag an ${name} ohne Detonation.`, 'warn')
         emit('dud', { lat: t.lat, lon: t.lon })
       } else {
+        if (stats) stats.torpedoHits++
         applyTorpedoHit(store, hit.entity, hit.ship, hit.pose, t)
       }
       endTorpedo(store, t)

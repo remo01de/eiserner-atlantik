@@ -382,14 +382,18 @@ function toggleRedLight() {
 .backend-dot.offline { background: #7f1d1d; }
 
 /* Container-Queries für schmalere Tablets & Hochformat */
-@container statusbar (max-width: 1120px) {
+@container statusbar (max-width: 1180px) {
   .date-part, .vis-range, .pill-lbl { display: none; }
   .cell { padding: 4px 7px; }
 }
-@container statusbar (max-width: 900px) {
-  .weather-cell, .brt-cell, .fs-btn { display: none; }
+@container statusbar (max-width: 1040px) {
+  .weather-cell, .fs-btn { display: none; }
+  .cell { padding: 4px 5px; }
 }
-@container statusbar (max-width: 720px) {
+@container statusbar (max-width: 820px) {
+  .brt-cell, .cell .label { display: none; }
+}
+@container statusbar (max-width: 680px) {
   .time-cell, .status-cell { display: none; }
 }
 </style>
