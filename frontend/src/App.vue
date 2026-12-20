@@ -355,7 +355,7 @@ watchEffect(() => {
         </div>
         <div class="cfg-desc">{{ BOAT_TYPES[selectedBoatType].summary }} · {{ REALISM_PRESETS[selectedRealism].desc }}</div>
         <div class="actions">
-          <q-btn unelevated color="amber-9" text-color="black" icon="anchor" label="Auslaufen · Neue Feindfahrt" @click="begin(false)" />
+          <q-btn unelevated color="amber-9" text-color="black" icon="anchor" label="Neue Feindfahrt starten" @click="begin(false)" />
           <q-btn outline color="cyan-4" icon="school" label="Ausbildungsfahrt (Tutorial)" @click="beginTutorial" />
           <q-btn v-if="hasSave" outline color="amber-4" label="Spielstand laden" @click="begin(true)" />
           <q-btn

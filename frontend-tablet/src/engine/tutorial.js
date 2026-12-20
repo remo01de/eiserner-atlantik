@@ -22,7 +22,7 @@ export const TUTORIAL_STEPS = [
     station: 'map',
     stationLabel: 'Seekarte (F1)',
     instruction: 'Wechseln Sie zur Seekarte und setzen Sie einen Wegpunkt in Richtung des gemeldeten Handelsschiffs.',
-    hint: 'Desktop: Linksklick auf die Karte (Rechtsklick öffnet Lineal / Abfangkurs) · Tablet: Modus „Wegpunkt“ und tippen.',
+    hint: 'Linksklick oder direkt auf die Karte tippen setzt einen Wegpunkt (Rechtsklick öffnet Lineal / Abfangkurs).',
     check: (s) => s.uboat.waypoints.length > 0,
   },
   {
@@ -229,7 +229,7 @@ export function createTutorialScenario(store) {
   }
   store.ui.station = 'map'
   updateTdc(store)
-  store.addLog('Ausbildungsfahrt gestartet: Folgen Sie dem Leitfaden unten links.', 'radio')
+  store.addLog('Ausbildungsfahrt gestartet: Folgen Sie dem Leitfaden oben.', 'radio')
 }
 
 /**
