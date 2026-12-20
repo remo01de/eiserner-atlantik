@@ -82,7 +82,7 @@ function toggleRedLight() {
       <div class="value mono text-brass">{{ store.gridLabel }}</div>
     </div>
 
-    <div class="cell weather-cell">
+    <div class="cell weather-cell" :title="`${store.weather.frontLabel ?? 'Nordatlantik'} · Wind ${Math.round(store.weather.windSpeedKnots)} kn · See ${store.weather.waveHeightMeters.toFixed(1)} m`">
       <div class="label">Wetter / Sicht</div>
       <div class="value">
         <q-icon :name="phaseIcon[store.environment.dayPhase] ?? 'schedule'" size="14px" class="phase-ico" aria-hidden="true" />

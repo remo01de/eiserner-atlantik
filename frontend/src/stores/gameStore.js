@@ -3,6 +3,7 @@ import { gridLabel } from '../utils/marineGrid.js'
 import { DEPTH, ordersFor, orderKnots, translateOrder } from '../engine/uboatSpecs.js'
 import { fireTorpedo, floodTube, freshTdcSources, updateTdc } from '../engine/TorpedoSystem.js'
 import { diveDelayForGun, fireDeckGun, freshDeckGun, GUN, manGun, unmanGun } from '../engine/DeckGun.js'
+import { createTutorialScenario, freshTutorialState, syncTutorialProgress, TUTORIAL_STEPS } from '../engine/tutorial.js'
 import { PORTS } from '../data/ports.js'
 import { isLand, nearestSeaPoint } from '../data/coastline.js'
 import { bearingDeg, distanceNm, movePosition } from '../utils/geo.js'
@@ -42,6 +43,10 @@ export const useGameStore = defineStore('game', {
       windSpeedKnots: 16,
       fogDensity: 0.15,
       waveHeightMeters: 2.2,
+      cloudCover: 0.48,
+      rainIntensity: 0,
+      frontPhase: 'overcast',
+      frontLabel: 'Bedeckt',
     },
     uboat: {
       lat: 51.2,
@@ -139,6 +144,7 @@ export const useGameStore = defineStore('game', {
       mapFocus: null, // { lat, lon } -> Karte zentriert darauf
       shake: null, // { at, strength } – Erschütterung durch Wasserbomben
     },
+    tutorial: freshTutorialState(),
   }),
 
   getters: {
@@ -409,6 +415,11 @@ export const useGameStore = defineStore('game', {
       this.optics.hydrophoneYaw ??= 0
       this.hydrophoneBearings ??= []
       this.hydrophoneIds ??= { next: 1, byId: {} }
+      this.weather.cloudCover ??= 0.48
+      this.weather.rainIntensity ??= 0
+      this.weather.frontPhase ??= 'overcast'
+      this.weather.frontLabel ??= 'Bedeckt'
+      this.tutorial = { ...freshTutorialState(), ...(this.tutorial ?? {}) }
       updateTdc(this)
       // Ältere Spielstände reparieren: Boot an Land ins nächste freie Wasser setzen
       if (isLand(this.uboat.lat, this.uboat.lon)) {
@@ -554,6 +565,36 @@ export const useGameStore = defineStore('game', {
       this.ui.redLight = redLight
       this.ui.backend = backend
       // Der AiDirector initialisiert Konvois & Befehle beim nächsten Tick.
+    },
+    startTutorial() {
+      this.newGame()
+      createTutorialScenario(this)
+    },
+    toggleTutorialGuide(enable) {
+      const next = enable ?? !this.tutorial.active
+      this.tutorial.active = next
+      if (next) {
+        this.tutorial.minimized = false
+        if (this.tutorial.finished) {
+          this.tutorial.stepIndex = 0
+          this.tutorial.completed = []
+          this.tutorial.finished = false
+        }
+        syncTutorialProgress(this)
+      }
+    },
+    skipTutorialStep() {
+      if (!this.tutorial.active || this.tutorial.finished) return
+      const step = TUTORIAL_STEPS[this.tutorial.stepIndex]
+      if (step && !this.tutorial.completed.includes(step.id)) this.tutorial.completed.push(step.id)
+      this.tutorial.stepIndex++
+      if (this.tutorial.stepIndex >= TUTORIAL_STEPS.length) {
+        this.tutorial.finished = true
+        this.addLog('Ausbildungsleitfaden abgeschlossen.', 'contact')
+      }
+    },
+    dismissTutorial() {
+      this.tutorial.active = false
     },
   },
 })

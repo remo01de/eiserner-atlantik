@@ -2,7 +2,7 @@
 // Ein gemeinsamer WebGL-Renderer wird zwischen Brücke, UZO und Sehrohr umgehängt.
 import * as THREE from 'three'
 import { DEG, METERS_PER_NM, NM_PER_DEG_LAT, distanceNm, movePosition } from '../utils/geo.js'
-import { sunPosition } from '../utils/astro.js'
+import { moonPosition, sunPosition } from '../utils/astro.js'
 import { shipDimensions } from '../data/ships.js'
 import { allShips } from './shipPositions.js'
 import { on } from './events.js'
@@ -12,7 +12,7 @@ import { AdaptiveRenderScale } from './three/renderScale.js'
 import { CoastTerrain } from './three/coastTerrain.js'
 import { buildShipModel, disposeShipModel } from './three/shipModels.js'
 import { buildOwnUboatModel, OWN_UBOAT } from './three/uboatModel.js'
-import { EffectsManager, ShipFire, TorpedoWake } from './three/effects.js'
+import { EffectsManager, FunnelSmoke, ShipFire, ShipWake, SinkingFoam, TorpedoWake } from './three/effects.js'
 import { PERIOD, waveHeightAt, waveParams, waveSlopeAt } from './three/waves.js'
 
 const RENDER_RADIUS_M = 32000
@@ -54,6 +54,8 @@ class ThreeSceneManager {
     this.ownBoat = buildOwnUboatModel()
     this.ownBoat.group.visible = false
     scene.add(this.ownBoat.group)
+    this.ownBoatWake = new ShipWake(scene, { length: 67, beam: 6.2 })
+    this.ownBoatWake.group.visible = false
     this._boatEuler = new THREE.Euler(0, 0, 0, 'YXZ')
     this._lookEuler = new THREE.Euler(0, 0, 0, 'YXZ')
     this._boatQuat = new THREE.Quaternion()
@@ -162,10 +164,19 @@ class ThreeSceneManager {
     }
     const worldEast = (((u.lon - REF.lon) * M_PER_DEG * Math.cos(REF.lat * DEG)) % PERIOD + PERIOD) % PERIOD
     const worldNorth = (((u.lat - REF.lat) * M_PER_DEG) % PERIOD + PERIOD) % PERIOD
+    const windTowardRad = ((w.windDirection + 180) * DEG)
+    const windDirE = Math.sin(windTowardRad)
+    const windDirN = Math.cos(windTowardRad)
+    const windSpeedMs = (w.windSpeedKnots ?? 12) * 0.5144
+    const windX = windDirE * windSpeedMs
+    const windZ = -windDirN * windSpeedMs // 3D-Szene: +z = Süd, −z = Nord
+    const cloudCover = w.cloudCover ?? Math.min(0.85, 0.35 + (w.fogDensity ?? 0.15) * 0.8)
+
     const ou = this.ocean.uniforms
     ou.uTime.value = this.time
     ou.uOffset.value.set(worldEast, worldNorth)
-    ou.uFoam.value = Math.min(1, Math.max(0, (w.windSpeedKnots - 10) / 20))
+    ou.uFoam.value = Math.min(1, Math.max(0.08, (w.windSpeedKnots - 7) / 21))
+    ou.uWindDir.value.set(windDirE, windDirN)
     const waveAt = (x, z) => waveHeightAt(this.waves, x + worldEast, -z + worldNorth, this.time)
 
     // --- Kamera & eigenes Boot ------------------------------------------
@@ -220,20 +231,34 @@ class ThreeSceneManager {
     this.info.waterLevel = water
     this.info.cameraHeight = camY
 
-    // --- Licht, Himmel, Nebel -------------------------------------------
+    // --- Licht, Himmel, Mond, Nebel -------------------------------------
     const sp = sunPosition(store.campaign.worldTimeMs, u.lat, u.lon)
     const el = sp.elevation * DEG
     const az = sp.azimuth * DEG
     const sunDir = new THREE.Vector3(Math.sin(az) * Math.cos(el), Math.sin(el), -Math.cos(az) * Math.cos(el))
-    const colors = skyColors(sp.elevation, w.fogDensity)
+    const mp = moonPosition(store.campaign.worldTimeMs, u.lat, u.lon)
+    const mel = Math.max(4, mp.elevation) * DEG
+    const maz = mp.azimuth * DEG
+    const moonDir = new THREE.Vector3(Math.sin(maz) * Math.cos(mel), Math.sin(mel), -Math.cos(maz) * Math.cos(mel))
+
+    const colors = skyColors(sp.elevation, w.fogDensity, cloudCover)
+    const nightWeight = Math.max(0, 1 - colors.daylight * 2.2)
+    const moonClear = (1 - w.fogDensity * 0.85) * (1 - cloudCover * 0.5)
+    const moonVis = nightWeight * (mp.elevation > 0 ? Math.max(0.25, mp.illumination) : 0) * moonClear
+
     const su = this.sky.uniforms
     su.uZenith.value.copy(colors.zenith)
     su.uHorizon.value.copy(colors.horizon)
     su.uFogColor.value.copy(colors.fog)
     su.uFog.value = w.fogDensity
+    su.uCloudCover.value = cloudCover
+    su.uTime.value = this.time
+    su.uWindDir.value.set(windDirE, windDirN)
     su.uSunDir.value.copy(sunDir)
     su.uSunVisible.value = sp.elevation > -1 ? 1 : 0
-    this.sky.starMaterial.opacity = Math.max(0, 1 - colors.daylight * 3) * (1 - w.fogDensity)
+    su.uMoonDir.value.copy(moonDir)
+    su.uMoonVisible.value = moonVis
+    this.sky.starMaterial.opacity = Math.max(0, 1 - colors.daylight * 3) * (1 - w.fogDensity) * (1 - cloudCover * 0.82)
 
     const visibility = Math.max(400, view.visibilityMeters)
     this.scene.fog.color.copy(colors.fog)
@@ -246,20 +271,33 @@ class ThreeSceneManager {
     ou.uSkyHorizon.value.copy(colors.horizon)
     ou.uSunDir.value.copy(sunDir)
     ou.uDaylight.value = colors.daylight
-    ou.uSunStrength.value = sp.elevation > 0 ? (1 - w.fogDensity) : 0
+    ou.uSunStrength.value = sp.elevation > 0 ? (1 - w.fogDensity) * (1 - cloudCover * 0.55) : 0
+    ou.uMoonDir.value.copy(moonDir)
+    ou.uMoonStrength.value = moonVis
 
     if (sp.elevation > -2) {
       this.sun.position.copy(sunDir).multiplyScalar(1000)
-      this.sun.color.setHSL(0.1, 0.6, 0.6 + 0.35 * Math.min(1, sp.elevation / 20))
-      this.sun.intensity = 2.6 * colors.daylight * (1 - w.fogDensity * 0.5)
+      this.sun.color.setHSL(0.1, 0.58, 0.6 + 0.35 * Math.min(1, sp.elevation / 20))
+      this.sun.intensity = 2.6 * colors.daylight * (1 - w.fogDensity * 0.45) * (1 - cloudCover * 0.35)
     } else {
-      // Mondlicht
-      this.sun.position.set(-300, 600, 400)
-      this.sun.color.set(0x8fa6c8)
-      this.sun.intensity = 0.22
+      // Mondlicht aus tatsächlicher Mondrichtung für realistische Nacht-Schattierungen
+      this.sun.position.copy(moonDir).multiplyScalar(1000)
+      this.sun.color.set(0x9ab5dc)
+      this.sun.intensity = 0.24 + 0.34 * moonVis
     }
-    this.hemi.intensity = 0.15 + 1.0 * colors.daylight
+    this.hemi.intensity = 0.22 + 0.14 * moonVis + 0.95 * colors.daylight
     this.hemi.color.copy(colors.horizon).lerp(new THREE.Color(0xffffff), 0.3)
+
+    // Eigenes Kielwasser & Bugwelle an der Oberfläche (auf Brücke / Geschütz sichtbar)
+    this.ownBoatWake?.update(dt, {
+      x: 0,
+      z: 0,
+      courseDeg: u.heading,
+      speedKnots: u.speedKnots,
+      daylight: Math.max(colors.daylight, moonVis * 0.45),
+      waterY: water * 0.45,
+      visible: showOwnBoat && u.depthMeters <= 2,
+    })
 
     // --- Küste / Land ----------------------------------------------------
     this.coast.update(u.lat, u.lon, (lat, lon) => this.toLocal(lat, lon))
@@ -274,9 +312,12 @@ class ThreeSceneManager {
         const dims = shipDimensions(ship)
         const group = buildShipModel(dims)
         this.scene.add(group)
+        const smoke = new FunnelSmoke(group.userData.funnels)
+        group.add(smoke.group)
+        const wake = new ShipWake(this.scene, dims)
         let h = 0
         for (const ch of ship.id) h += ch.charCodeAt(0)
-        rec = { group, dims, fire: null, rollSign: h % 2 ? 1 : -1, phase: h }
+        rec = { group, dims, fire: null, smoke, wake, sinkFoam: null, rollSign: h % 2 ? 1 : -1, phase: h }
         this.ships.set(ship.id, rec)
       }
       const p = this.toLocal(pose.lat, pose.lon)
@@ -291,18 +332,63 @@ class ThreeSceneManager {
       let pitchShip = Math.atan(along)
       let rollShip = Math.atan(across)
       if (ship.state === 'sinking' || ship.state === 'damaged') {
-        const prog = ship.state === 'sinking' ? ship.sinkProgress : Math.min(0.15, (ship.damage ?? 0) * 0.12)
-        const depth = rec.dims.draft + rec.dims.freeboard + rec.dims.mastHeight * 0.6
-        g.position.y -= Math.pow(prog, 1.5) * depth
-        rollShip += rec.rollSign * prog * 0.55
-        pitchShip -= prog * (rec.phase % 3 === 0 ? -0.35 : 0.28) // Bug oder Heck sackt weg
+        const prog = ship.state === 'sinking' ? ship.sinkProgress : Math.min(0.22, (ship.damage ?? 0) * 0.16)
+        const depth = rec.dims.draft + rec.dims.freeboard + rec.dims.mastHeight * 0.65
+        // Beschleunigtes Absacken im Endstadium + ausgeprägte Schlagseite und Bug-/Heck-Trimm
+        g.position.y -= Math.pow(prog, 1.45) * depth
+        const listCurve = ship.state === 'sinking' ? Math.sin(Math.min(1, prog * 1.15) * Math.PI * 0.5) * 0.72 : prog * 0.55
+        rollShip += rec.rollSign * listCurve
+        pitchShip -= Math.pow(prog, 1.25) * (rec.phase % 3 === 0 ? -0.44 : 0.36)
       }
       g.rotation.set(0, 0, 0)
       g.rotation.order = 'YXZ'
       g.rotation.y = -pose.course * DEG
       g.rotation.x = -pitchShip
       g.rotation.z = rollShip
-      // Feuer
+
+      // Bugwelle & Kielwasser
+      const wakeDaylight = Math.max(colors.daylight, moonVis * 0.45)
+      rec.wake.update(dt, {
+        x: p.x,
+        z: p.z,
+        courseDeg: pose.course,
+        speedKnots: ship.state === 'sinking' ? 0 : (pose.speed ?? 0),
+        daylight: wakeDaylight,
+        waterY: heave * 0.5,
+        visible: ship.state !== 'sinking',
+      })
+
+      // Aufschäumendes Wasser / Luftblasen beim Sinken
+      if (ship.state === 'sinking' && (ship.sinkProgress ?? 0) > 0.02) {
+        if (!rec.sinkFoam) rec.sinkFoam = new SinkingFoam(this.scene, rec.dims.length, rec.dims.beam)
+        rec.sinkFoam.update(dt, {
+          x: p.x,
+          z: p.z,
+          courseDeg: pose.course,
+          progress: ship.sinkProgress,
+          daylight: wakeDaylight,
+          waterY: heave * 0.4,
+        })
+      } else if (rec.sinkFoam) {
+        rec.sinkFoam.dispose()
+        rec.sinkFoam = null
+      }
+
+      // Schornstein-Rauchfahne (scheinbarer Wind im Schiffskoordinatensystem: +x = Stb, +z = achtern)
+      const shipSpeedMs = (pose.speed ?? 0) * 0.5144
+      const relWindX = windX - Math.sin(h) * shipSpeedMs
+      const relWindZ = windZ + Math.cos(h) * shipSpeedMs
+      const cosH = Math.cos(h)
+      const sinH = Math.sin(h)
+      const localDriftX = (relWindX * cosH + relWindZ * sinH) * 0.55
+      const localDriftZ = (-relWindX * sinH + relWindZ * cosH) * 0.55
+      const smokeIntensity =
+        ship.state === 'sinking'
+          ? Math.max(0, 0.35 * (1 - (ship.sinkProgress ?? 0) * 2.5))
+          : Math.min(1, (pose.speed ?? 0) / 10) * (0.45 + 0.55 * Math.max(colors.daylight, 0.25))
+      rec.smoke.update(dt, localDriftX, localDriftZ, smokeIntensity)
+
+      // Feuer & Brandrauch
       const burning = ship.fire && ship.state !== 'formation' && (ship.sinkProgress ?? 0) < 0.85
       if (burning && !rec.fire) {
         rec.fire = new ShipFire()
@@ -313,12 +399,15 @@ class ThreeSceneManager {
       }
       if (rec.fire) {
         rec.fire.group.position.set(0, rec.dims.freeboard, 0)
-        rec.fire.update(dt, rec.dims.length)
+        rec.fire.update(dt, rec.dims.length, localDriftX * 0.4, localDriftZ * 0.4)
       }
     }
     for (const [id, rec] of this.ships) {
       if (!seen.has(id)) {
         rec.fire?.dispose()
+        rec.smoke?.dispose()
+        rec.wake?.dispose()
+        rec.sinkFoam?.dispose()
         this.scene.remove(rec.group)
         disposeShipModel(rec.group)
         this.ships.delete(id)
@@ -348,7 +437,7 @@ class ThreeSceneManager {
       }
     }
 
-    this.effects.update(dt, (lat, lon) => this.toLocal(lat, lon))
+    this.effects.update(dt, (lat, lon) => this.toLocal(lat, lon), windX * 0.45, windZ * 0.45)
 
     // --- Rendern ---------------------------------------------------------
     const r = this.renderer

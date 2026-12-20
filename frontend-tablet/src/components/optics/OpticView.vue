@@ -22,7 +22,35 @@ const root = ref(null)
 const size = ref({ w: 800, h: 600 })
 const pitch = ref(0)
 const washed = ref(false)
+const washLevel = ref(0)
+const wetness = ref(0.28)
+const wavePhase = ref(0)
+const rainPhase = ref(0)
+let lastInfoTs = 0
 const controlsOpen = ref(!props.compact)
+
+const LENS_DROPLETS = [
+  { x: -0.58, y: -0.26, r: 0.026, slide: 0.14, minWet: 0.15 },
+  { x: -0.42, y: 0.34, r: 0.032, slide: 0.18, minWet: 0.12 },
+  { x: -0.22, y: -0.55, r: 0.019, slide: 0.1, minWet: 0.25 },
+  { x: -0.68, y: 0.12, r: 0.022, slide: 0.15, minWet: 0.2 },
+  { x: -0.14, y: 0.52, r: 0.028, slide: 0.16, minWet: 0.18 },
+  { x: 0.18, y: -0.62, r: 0.021, slide: 0.11, minWet: 0.22 },
+  { x: 0.36, y: -0.35, r: 0.029, slide: 0.17, minWet: 0.14 },
+  { x: 0.56, y: -0.14, r: 0.024, slide: 0.13, minWet: 0.2 },
+  { x: 0.48, y: 0.38, r: 0.034, slide: 0.2, minWet: 0.1 },
+  { x: 0.24, y: 0.58, r: 0.022, slide: 0.14, minWet: 0.28 },
+  { x: 0.67, y: 0.16, r: 0.025, slide: 0.16, minWet: 0.16 },
+  { x: -0.34, y: -0.08, r: 0.016, slide: 0.09, minWet: 0.45 },
+  { x: 0.31, y: 0.08, r: 0.018, slide: 0.11, minWet: 0.42 },
+  { x: -0.05, y: 0.7, r: 0.024, slide: 0.12, minWet: 0.24 },
+]
+
+const RAIN_STREAKS = Array.from({ length: 24 }, (_, i) => ({
+  x: ((i * 37) % 100) / 100,
+  y: ((i * 53) % 100) / 100,
+  len: 18 + (i % 4) * 9,
+}))
 
 const optic = computed(() => {
   if (props.mode !== 'auto') return props.mode
@@ -77,8 +105,51 @@ function getView() {
 }
 
 function onInfo(info) {
-  washed.value = optic.value === 'periscope' && info.waterLevel > info.cameraHeight - 0.2
+  const now = performance.now()
+  const dt = lastInfoTs ? Math.min(0.1, (now - lastInfoTs) / 1000) : 0.016
+  lastInfoTs = now
+  wavePhase.value += dt * 2.4
+  rainPhase.value = (rainPhase.value + dt * 0.55) % 1
+
+  if (optic.value === 'periscope') {
+    const immersion = info.waterLevel - (info.cameraHeight - 0.55)
+    const lvl = Math.max(0, Math.min(1, immersion / 0.85))
+    washLevel.value = lvl
+    washed.value = info.waterLevel > info.cameraHeight - 0.18
+    const rain = store.weather.rainIntensity ?? 0
+    const sprayFloor = Math.min(0.65, rain * 0.6 + Math.max(0, (store.weather.waveHeightMeters - 2.2) * 0.12))
+    if (lvl > 0.25) {
+      wetness.value = Math.min(1, wetness.value + dt * (1.2 + lvl * 2.2))
+    } else {
+      wetness.value = Math.max(sprayFloor, wetness.value - dt * 0.055)
+    }
+  } else {
+    washLevel.value = 0
+    washed.value = false
+    wetness.value = 0
+  }
 }
+
+const washPath = computed(() => {
+  if (optic.value !== 'periscope' || washLevel.value <= 0.01) return ''
+  const r = radius.value
+  const left = cx.value - r
+  const right = cx.value + r
+  const bottom = cy.value + r
+  const baseY = bottom - washLevel.value * (r * 2.15)
+  const amp = Math.min(16, r * 0.05) * (1 - Math.abs(washLevel.value - 0.5))
+  const ph = wavePhase.value
+  const y1 = baseY + Math.sin(ph) * amp
+  const y2 = baseY + Math.cos(ph * 1.3 + 1.1) * amp
+  const y3 = baseY + Math.sin(ph * 0.9 + 2.4) * amp
+  return `M ${left} ${bottom} L ${left} ${y1} Q ${cx.value - r * 0.35} ${y2} ${cx.value} ${baseY} Q ${cx.value + r * 0.35} ${y3} ${right} ${y1} L ${right} ${bottom} Z`
+})
+
+const rainOpacity = computed(() => {
+  const r = store.weather.rainIntensity ?? 0
+  if (r <= 0.15) return 0
+  return Math.min(0.55, (r - 0.15) * 0.65)
+})
 
 // Zielerfassung
 const target = computed(() => {
@@ -355,11 +426,69 @@ const unavailableText = computed(() => {
             </template>
           </mask>
           <radialGradient id="vignetteV2">
-            <stop offset="0.78" stop-color="black" stop-opacity="0" />
-            <stop offset="1" stop-color="black" stop-opacity="0.75" />
+            <stop offset="0.72" stop-color="black" stop-opacity="0" />
+            <stop offset="0.9" stop-color="#041013" stop-opacity="0.32" />
+            <stop offset="1" stop-color="black" stop-opacity="0.82" />
           </radialGradient>
+          <radialGradient id="lensTintV2" cx="46%" cy="42%" r="60%">
+            <stop offset="0" stop-color="#a5d8dd" stop-opacity="0.04" />
+            <stop offset="0.75" stop-color="#193b40" stop-opacity="0.03" />
+            <stop offset="0.95" stop-color="#0b2830" stop-opacity="0.16" />
+            <stop offset="1" stop-color="#021014" stop-opacity="0.42" />
+          </radialGradient>
+          <linearGradient id="waveWashGradV2" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0" stop-color="#87b7b5" stop-opacity="0.62" />
+            <stop offset="0.14" stop-color="#2c6360" stop-opacity="0.82" />
+            <stop offset="1" stop-color="#061d1e" stop-opacity="0.96" />
+          </linearGradient>
+          <clipPath id="lensClipV2"><circle :cx="cx" :cy="cy" :r="radius" /></clipPath>
           <clipPath id="tapeclipV2"><rect :x="tapeClip.x" :y="0" :width="tapeClip.w" :height="size.h" /></clipPath>
         </defs>
+
+        <!-- Regenstreifen bei Wetterfronten -->
+        <g v-if="rainOpacity > 0.01" :opacity="rainOpacity" stroke="#c8d8e6" stroke-width="1" stroke-linecap="round">
+          <line
+            v-for="(s, i) in RAIN_STREAKS"
+            :key="'r' + i"
+            :x1="s.x * size.w"
+            :y1="((s.y + rainPhase) % 1) * size.h"
+            :x2="s.x * size.w - 4"
+            :y2="((s.y + rainPhase) % 1) * size.h + s.len"
+          />
+        </g>
+
+        <!-- Sehrohr: leichte Linsenoptik, Wellenschlag und Wassertropfen -->
+        <g v-if="optic === 'periscope'" clip-path="url(#lensClipV2)">
+          <circle :cx="cx" :cy="cy" :r="radius" fill="url(#lensTintV2)" />
+          <circle :cx="cx" :cy="cy" :r="radius - 2.5" fill="none" stroke="#62b6c2" stroke-opacity="0.12" stroke-width="3" />
+          <circle :cx="cx" :cy="cy" :r="radius - 5" fill="none" stroke="#d99a5b" stroke-opacity="0.08" stroke-width="1.5" />
+          <path
+            :d="`M ${cx - radius * 0.62} ${cy - radius * 0.56} A ${radius * 0.85} ${radius * 0.85} 0 0 1 ${cx + radius * 0.42} ${cy - radius * 0.72}`"
+            fill="none" stroke="#dff2f5" stroke-opacity="0.09" stroke-width="2.5" stroke-linecap="round"
+          />
+          <g v-if="wetness > 0.08" class="droplets">
+            <template v-for="(d, i) in LENS_DROPLETS" :key="'d' + i">
+              <g v-if="wetness >= d.minWet" :opacity="Math.min(0.85, (wetness - d.minWet + 0.15) * 1.15)">
+                <ellipse
+                  :cx="cx + d.x * radius"
+                  :cy="cy + (d.y + (1 - wetness) * d.slide) * radius"
+                  :rx="d.r * radius * 0.88"
+                  :ry="d.r * radius * 1.12"
+                  fill="rgba(180, 224, 232, 0.16)"
+                  stroke="rgba(10, 32, 36, 0.42)"
+                  stroke-width="1"
+                />
+                <circle
+                  :cx="cx + (d.x - d.r * 0.25) * radius"
+                  :cy="cy + (d.y + (1 - wetness) * d.slide - d.r * 0.3) * radius"
+                  :r="Math.max(1.2, d.r * radius * 0.24)"
+                  fill="rgba(235, 250, 255, 0.62)"
+                />
+              </g>
+            </template>
+          </g>
+          <path v-if="washPath" :d="washPath" fill="url(#waveWashGradV2)" />
+        </g>
 
         <rect v-if="circular || binocular" x="0" y="0" :width="size.w" :height="size.h" fill="#020405" mask="url(#eyepieceV2)" />
         <circle v-if="circular" :cx="cx" :cy="cy" :r="radius" fill="url(#vignetteV2)" />

@@ -16,9 +16,15 @@ const fragmentShader = /* glsl */ `
   uniform vec3 uHorizon;
   uniform vec3 uFogColor;
   uniform float uFog;
+  uniform float uCloudCover;
+  uniform float uTime;
+  uniform vec2 uWindDir;
   uniform vec3 uSunDir;
   uniform vec3 uSunColor;
   uniform float uSunVisible;
+  uniform vec3 uMoonDir;
+  uniform vec3 uMoonColor;
+  uniform float uMoonVisible;
   varying vec3 vDir;
 
   float hashCell(vec2 p) {
@@ -35,27 +41,64 @@ const fragmentShader = /* glsl */ `
                mix(hashCell(i + vec2(0.0, 1.0)), hashCell(i + vec2(1.0, 1.0)), f.x), f.y);
   }
 
+  float cloudFbm(vec2 p) {
+    float v = 0.0;
+    float a = 0.54;
+    mat2 rot = mat2(0.8, 0.6, -0.6, 0.8);
+    for (int i = 0; i < 4; i++) {
+      v += a * cloudNoise(p);
+      p = rot * p * 2.08 + vec2(3.1, 1.7);
+      a *= 0.48;
+    }
+    return v;
+  }
+
   void main() {
     vec3 d = normalize(vDir);
     float h = clamp(d.y, 0.0, 1.0);
     vec3 col = mix(uHorizon, uZenith, pow(h, 0.45));
+
+    // Sonne + atmosphärischer Lichthof
     float s = max(dot(d, uSunDir), 0.0);
-    col += uSunColor * pow(s, 12.0) * 0.35 * uSunVisible;
-    col += uSunColor * smoothstep(0.99955, 0.9998, s) * 4.0 * uSunVisible * (1.0 - uFog * 0.8);
-    // Flache Wolkenbank mit weichen Rändern, nur oberhalb des Dunstbands.
-    float light = smoothstep(0.025, 0.28, max(uHorizon.r, uHorizon.b));
-    float cloudFade = light * smoothstep(0.035, 0.23, h) * (1.0 - smoothstep(0.35, 0.8, uFog));
-    if (cloudFade > 0.005) {
-      vec2 p = d.xz / (h + 0.2);
-      p = p * vec2(2.1, 3.4) + vec2(4.0, 11.0);
-      float layer = 0.72 * cloudNoise(p) + 0.28 * cloudNoise(p * 2.7 + 7.0);
-      float cover = smoothstep(0.44, 0.68, layer);
-      vec3 cloud = mix(uFogColor * 0.78, uHorizon * 1.36, smoothstep(0.47, 0.77, layer));
-      cloud += uSunColor * (0.14 * pow(s, 5.0) * uSunVisible);
-      col = mix(col, cloud, cover * cloudFade * 0.72);
+    col += uSunColor * pow(s, 10.0) * 0.34 * uSunVisible * (1.0 - uCloudCover * 0.55);
+    col += uSunColor * smoothstep(0.99955, 0.99982, s) * 4.2 * uSunVisible * (1.0 - uFog * 0.8) * (1.0 - uCloudCover * 0.7);
+
+    // Mond + Mondhalo bei Nacht
+    if (uMoonVisible > 0.01) {
+      float m = max(dot(d, uMoonDir), 0.0);
+      col += uMoonColor * pow(m, 18.0) * 0.22 * uMoonVisible * (1.0 - uFog * 0.7);
+      col += uMoonColor * pow(m, 160.0) * 0.55 * uMoonVisible * (1.0 - uFog * 0.8);
+      col += uMoonColor * smoothstep(0.99968, 0.99988, m) * 2.6 * uMoonVisible * (1.0 - uFog * 0.85) * (1.0 - uCloudCover * 0.5);
     }
-    // Dunst am Horizont, unter dem Horizont Nebelfarbe
-    float haze = 1.0 - smoothstep(0.0, 0.12 + 0.5 * uFog, d.y);
+
+    // Strukturierte, windgetriebene Wolkendecke (Tag, Dämmerung & mondbeschienene Nacht)
+    float cloudLit = max(smoothstep(0.02, 0.28, max(uHorizon.r, uHorizon.b)), uMoonVisible * 0.42);
+    float cloudFade = cloudLit * smoothstep(0.025, 0.21, h) * (1.0 - smoothstep(0.45, 0.88, uFog));
+    if (cloudFade > 0.005 && uCloudCover > 0.04) {
+      vec2 drift = uWindDir * (uTime * 0.0045);
+      vec2 p = d.xz / (h + 0.22);
+      vec2 uv = p * vec2(1.45, 1.85) + drift + vec2(4.0, 11.0);
+      float base = cloudFbm(uv);
+      float detail = cloudNoise(uv * 3.4 - drift * 1.8);
+      float density = base * 0.78 + detail * 0.22;
+      float threshold = mix(0.68, 0.32, uCloudCover);
+      float cover = smoothstep(threshold, threshold + 0.26, density);
+      // Dunkle Wolkenunterseiten bei Fronten, helle Kanten zur Sonne / zum Mond
+      float edgeLight = smoothstep(threshold, threshold + 0.36, density);
+      vec3 shadowCol = mix(uFogColor * 0.62, uZenith * 0.55, 0.35);
+      vec3 litCol = mix(uFogColor * 0.95, uHorizon * 1.32, edgeLight);
+      vec3 cloud = mix(shadowCol, litCol, edgeLight * (1.0 - uCloudCover * 0.32));
+      cloud += uSunColor * (0.22 * pow(s, 5.0) * uSunVisible * (1.0 - cover * 0.45));
+      if (uMoonVisible > 0.01) {
+        float m = max(dot(d, uMoonDir), 0.0);
+        cloud += uMoonColor * (0.16 * pow(m, 6.0) * uMoonVisible);
+      }
+      col = mix(col, cloud, cover * cloudFade * mix(0.62, 0.9, uCloudCover));
+    }
+
+    // Atmosphärischer Dunst am Horizont (erhält Nacht-Horizontkontrast für Schiffssilhouetten)
+    float hazeHeight = 0.13 + 0.52 * uFog + 0.08 * uCloudCover;
+    float haze = 1.0 - smoothstep(0.0, hazeHeight, d.y);
     col = mix(col, uFogColor, clamp(haze + uFog * 0.55, 0.0, 1.0));
     gl_FragColor = vec4(col, 1.0);
     #include <colorspace_fragment>
@@ -68,9 +111,15 @@ export function createSky() {
     uHorizon: { value: new THREE.Color() },
     uFogColor: { value: new THREE.Color() },
     uFog: { value: 0 },
+    uCloudCover: { value: 0.45 },
+    uTime: { value: 0 },
+    uWindDir: { value: new THREE.Vector2(1, 0) },
     uSunDir: { value: new THREE.Vector3(0, 1, 0) },
     uSunColor: { value: new THREE.Color('#fff1d6') },
     uSunVisible: { value: 1 },
+    uMoonDir: { value: new THREE.Vector3(-0.4, 0.6, 0.7).normalize() },
+    uMoonColor: { value: new THREE.Color('#c2d8f5') },
+    uMoonVisible: { value: 0 },
   }
   const material = new THREE.ShaderMaterial({
     uniforms, vertexShader, fragmentShader, side: THREE.BackSide, depthWrite: false,
@@ -102,14 +151,16 @@ export function createSky() {
 
 // Farbpaletten (sRGB)
 const C = {
-  dayZenith: new THREE.Color('#41709f'),
-  dayHorizon: new THREE.Color('#a9bccb'),
-  duskZenith: new THREE.Color('#1f2f4d'),
-  duskHorizon: new THREE.Color('#c48a62'),
-  nightZenith: new THREE.Color('#03070d'),
-  nightHorizon: new THREE.Color('#0b1520'),
-  fogDay: new THREE.Color('#9aa7b1'),
-  fogNight: new THREE.Color('#0a1016'),
+  dayZenith: new THREE.Color('#3b6a9a'),
+  dayHorizon: new THREE.Color('#aebfcd'),
+  duskZenith: new THREE.Color('#1d2d4b'),
+  duskHorizon: new THREE.Color('#c98b5f'),
+  nightZenith: new THREE.Color('#050b14'),
+  nightHorizon: new THREE.Color('#142233'),
+  overcastZenith: new THREE.Color('#3d4954'),
+  overcastHorizon: new THREE.Color('#7a8792'),
+  fogDay: new THREE.Color('#97a5af'),
+  fogNight: new THREE.Color('#101c29'),
 }
 
 const smooth = (a, b, x) => {
@@ -118,15 +169,16 @@ const smooth = (a, b, x) => {
 }
 
 /**
- * Himmelsfarben für eine Sonnenhöhe und Nebeldichte.
+ * Himmelsfarben für eine Sonnenhöhe, Nebeldichte und Bewölkung.
  * @returns {{ zenith, horizon, fog, daylight, dusk }}
  */
-export function skyColors(sunElevation, fogDensity) {
+export function skyColors(sunElevation, fogDensity, cloudCover = 0.45) {
   const daylight = smooth(-10, 8, sunElevation)
   const dusk = Math.max(0, 1 - Math.abs(sunElevation - -1) / 9) // Rötung um den Sonnenauf-/-untergang
-  const zenith = C.nightZenith.clone().lerp(C.dayZenith, daylight).lerp(C.duskZenith, dusk * 0.35)
-  const horizon = C.nightHorizon.clone().lerp(C.dayHorizon, daylight).lerp(C.duskHorizon, dusk * 0.6)
-  const fogBase = C.fogNight.clone().lerp(C.fogDay, daylight)
-  const fog = horizon.clone().lerp(fogBase, Math.min(1, fogDensity * 1.4 + 0.25))
+  const storm = Math.max(0, Math.min(1, (cloudCover - 0.45) / 0.55)) * daylight
+  const zenith = C.nightZenith.clone().lerp(C.dayZenith, daylight).lerp(C.duskZenith, dusk * 0.38).lerp(C.overcastZenith, storm * 0.65)
+  const horizon = C.nightHorizon.clone().lerp(C.dayHorizon, daylight).lerp(C.duskHorizon, dusk * 0.62).lerp(C.overcastHorizon, storm * 0.55)
+  const fogBase = C.fogNight.clone().lerp(C.fogDay, daylight).lerp(C.overcastHorizon, storm * 0.35)
+  const fog = horizon.clone().lerp(fogBase, Math.min(1, fogDensity * 1.35 + 0.28))
   return { zenith, horizon, fog, daylight, dusk }
 }

@@ -18,8 +18,9 @@ const LATTICE = [
   // Band 2: kurze See λ ≈ 29–35 m
   [57, 19, 2], [29, 53, 2], [-17, 63, 2], [-49, 37, 2], [-61, -23, 2], [-25, -58, 2], [19, -67, 2], [53, -31, 2],
 ]
-const BAND_SHARE = [0.6, 0.3, 0.1]
-const PHASES = LATTICE.map((_, i) => (i * 2.39996) % (Math.PI * 2)) // goldener Winkel
+const BAND_SHARE = [0.54, 0.32, 0.14]
+const PHASES = LATTICE.map((_, i) => (i * 2.399963 + ((i * 7) % 5) * 0.41) % (Math.PI * 2)) // goldener Winkel + Versatz
+const IRREGULAR = LATTICE.map((_, i) => 0.78 + 0.44 * ((Math.sin(i * 12.9898 + 4.1414) * 43758.5453) % 1 + 1) * 0.5)
 
 /**
  * Wellenparameter für Windrichtung und Höhe.
@@ -30,10 +31,16 @@ const PHASES = LATTICE.map((_, i) => (i * 2.39996) % (Math.PI * 2)) // goldener 
 export function waveParams(windFromDeg, waveHeight) {
   const toward = ((windFromDeg + 180) * Math.PI) / 180
   const dir = [Math.sin(toward), Math.cos(toward)]
-  const weights = LATTICE.map(([nx, ny]) => {
+  // Sekundäre Dünungsrichtung (~38° versetzt) für unregelmäßige Kreuzsee im Nordatlantik
+  const crossAngle = toward + 0.66
+  const crossDir = [Math.sin(crossAngle), Math.cos(crossAngle)]
+  const weights = LATTICE.map(([nx, ny, b], i) => {
     const len = Math.hypot(nx, ny)
     const c = (nx * dir[0] + ny * dir[1]) / len
-    return Math.max(0, c) ** 2 + 0.04 // etwas Kreuzsee
+    const cc = (nx * crossDir[0] + ny * crossDir[1]) / len
+    const main = Math.max(0, c) ** 1.8
+    const cross = b === 0 ? Math.max(0, cc) ** 2.2 * 0.32 : Math.max(0, cc) ** 2.0 * 0.16
+    return (main + cross + 0.055) * IRREGULAR[i]
   })
   const bandSum = [0, 0, 0]
   LATTICE.forEach(([, , b], i) => (bandSum[b] += weights[i]))

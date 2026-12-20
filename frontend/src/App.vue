@@ -15,6 +15,7 @@ import RadioLogStation from './components/stations/RadioLogStation.vue'
 import { formatBrt, formatDateTime } from './utils/format.js'
 import LeaderboardDialog from './components/layout/LeaderboardDialog.vue'
 import ManualDialog from './components/layout/ManualDialog.vue'
+import TutorialGuide from './components/layout/TutorialGuide.vue'
 
 const $q = useQuasar()
 const store = useGameStore()
@@ -82,6 +83,15 @@ function begin(load = false) {
     audio.voice('new_patrol', { priority: 0, delayMs: 250 })
   }
   store.campaign.timeScale = 1
+  started.value = true
+}
+
+function beginTutorial() {
+  audio.init()
+  audio.setEnabled(store.ui.audioEnabled)
+  store.startTutorial()
+  if (captainInput.value.trim()) store.campaign.captainName = captainInput.value.trim().slice(0, 64)
+  audio.voice('new_patrol', { priority: 0, delayMs: 250 })
   started.value = true
 }
 
@@ -203,6 +213,10 @@ function restart() {
   store.newGame()
   store.campaign.timeScale = 1
 }
+function startGuidedTutorial() {
+  menuOpen.value = false
+  store.startTutorial()
+}
 
 const gameOver = computed(() => !!store.campaign.gameOver)
 const patrolDays = computed(() => Math.floor((store.campaign.worldTimeMs - store.campaign.startTimeMs) / 86400000))
@@ -222,6 +236,7 @@ watchEffect(() => {
       <KeepAlive :include="['MapStation', 'HydrophoneStation']">
         <component :is="current" />
       </KeepAlive>
+      <TutorialGuide v-if="started" />
       <div class="zentrale-frame" :class="{ redlight: redLightActive }" aria-hidden="true" />
     </main>
     <BottomCommandBar />
@@ -256,6 +271,7 @@ watchEffect(() => {
         <q-input v-model="captainInput" dark dense outlined maxlength="64" label="Kommandant" class="captain" color="amber" />
         <div class="actions">
           <q-btn unelevated color="amber-9" text-color="black" icon="anchor" label="Auslaufen · Neue Feindfahrt" @click="begin(false)" />
+          <q-btn outline color="cyan-4" icon="school" label="Ausbildungsfahrt (Tutorial)" @click="beginTutorial" />
           <q-btn v-if="hasSave" outline color="amber-4" label="Spielstand laden" @click="begin(true)" />
           <q-btn
             v-if="store.ui.backend === 'online'" outline color="light-green-4" icon="cloud_download" label="Vom Server laden"
@@ -281,6 +297,8 @@ watchEffect(() => {
           <q-btn outline color="cyan-4" icon="cloud_download" label="Laden (Server)" :disable="store.ui.backend !== 'online'" @click="loadRemote" />
           <q-btn outline color="amber-5" icon="military_tech" label="Bestenliste" @click="menuOpen = false; leaderboardOpen = true" />
           <q-btn outline color="amber-4" icon="menu_book" label="Handbuch" @click="menuOpen = false; manualOpen = true" />
+          <q-btn outline color="cyan-4" icon="school" :label="store.tutorial.active ? 'Ausbildungs-Leitfaden ausblenden' : 'Ausbildungs-Leitfaden einblenden'" @click="menuOpen = false; store.toggleTutorialGuide()" />
+          <q-btn outline color="light-green-4" icon="directions_boat" label="Ausbildungsfahrt neu starten" @click="startGuidedTutorial" />
           <q-btn outline color="red-4" icon="restart_alt" label="Neue Feindfahrt" @click="restart" />
         </q-card-section>
         <q-card-section class="text-muted" style="font-size: 11px">

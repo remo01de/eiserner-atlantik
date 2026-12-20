@@ -266,16 +266,31 @@ function deliverPending(store) {
 }
 
 // ---------------------------------------------------------------------------
-// Wetter
+// Wetterfronten
 // ---------------------------------------------------------------------------
+
+const WEATHER_FRONTS = [
+  { phase: 'clear', label: 'Aufgelockert', cloud: 0.22, fog: 0.06, rain: 0, wind: [6, 14] },
+  { phase: 'overcast', label: 'Bedeckt', cloud: 0.62, fog: 0.18, rain: 0.08, wind: [12, 22] },
+  { phase: 'squall', label: 'Regenböen', cloud: 0.9, fog: 0.34, rain: 0.72, wind: [22, 38] },
+  { phase: 'fog', label: 'Seenebel', cloud: 0.75, fog: 0.72, rain: 0.15, wind: [4, 12] },
+]
 
 function updateWeather(store) {
   const w = store.weather
-  w.windDirection = normalize360(w.windDirection + rand(-12, 12))
-  w.windSpeedKnots = Math.min(42, Math.max(2, w.windSpeedKnots + rand(-3, 3)))
-  // Nebel tendiert zurück zu leichtem Dunst, gelegentlich dichte Bänke
-  const drift = (0.15 - w.fogDensity) * 0.1 + rand(-0.07, 0.07) + (Math.random() < 0.03 ? 0.3 : 0)
-  w.fogDensity = Math.min(0.9, Math.max(0, w.fogDensity + drift))
+  // Gelegentlicher Wechsel der Wetterfront im Nordatlantik
+  if (!w.frontPhase || Math.random() < 0.14) {
+    const next = pick(WEATHER_FRONTS)
+    w.frontPhase = next.phase
+    w.frontLabel = next.label
+  }
+  const target = WEATHER_FRONTS.find((f) => f.phase === w.frontPhase) ?? WEATHER_FRONTS[1]
+  w.windDirection = normalize360(w.windDirection + rand(-14, 14))
+  const targetWind = (target.wind[0] + target.wind[1]) / 2
+  w.windSpeedKnots = Math.min(42, Math.max(2, w.windSpeedKnots + (targetWind - w.windSpeedKnots) * 0.25 + rand(-3, 3)))
+  w.cloudCover = Math.min(1, Math.max(0.05, (w.cloudCover ?? 0.45) + (target.cloud - (w.cloudCover ?? 0.45)) * 0.3 + rand(-0.08, 0.08)))
+  w.fogDensity = Math.min(0.9, Math.max(0, w.fogDensity + (target.fog - w.fogDensity) * 0.25 + rand(-0.06, 0.06)))
+  w.rainIntensity = Math.min(1, Math.max(0, (w.rainIntensity ?? 0) + (target.rain - (w.rainIntensity ?? 0)) * 0.35 + rand(-0.05, 0.05)))
   w.waveHeightMeters = Math.round((0.2 + 0.11 * w.windSpeedKnots) * 10) / 10
 }
 

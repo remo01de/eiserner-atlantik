@@ -1,9 +1,11 @@
 import * as THREE from 'three'
 import { describe, expect, it } from 'vitest'
 import { createOcean } from '../src/engine/three/ocean.js'
-import { createSky } from '../src/engine/three/sky.js'
+import { createSky, skyColors } from '../src/engine/three/sky.js'
 import { buildOwnUboatModel, OWN_UBOAT } from '../src/engine/three/uboatModel.js'
+import { buildShipModel, disposeShipModel } from '../src/engine/three/shipModels.js'
 import { AdaptiveRenderScale } from '../src/engine/three/renderScale.js'
+import { moonPosition } from '../src/utils/astro.js'
 
 describe('3D-Landschaft', () => {
   it('behält das dichte Wellengitter bis 3500 m und schließt es mit einem Horizont-Ring ab', () => {
@@ -89,6 +91,61 @@ describe('Eigenes Typ-VII-C-Modell (Brücke & Deckgeschütz)', () => {
       expect(uboat.gunBreech.visible).toBe(true)
     } finally {
       uboat.dispose()
+    }
+  })
+})
+
+describe('P2 Atmosphäre, Mondlicht und Schiffsmodelle', () => {
+  it('berechnet Mondposition und stellt Mond-/Wolken-Uniforms im Ozean- und Himmel-Shader bereit', () => {
+    const moon = moonPosition(Date.parse('1941-09-06T01:00:00Z'), 51.2, -14.5)
+    expect(moon.illumination).toBeGreaterThan(0.9)
+    expect(moon.azimuth).toBeGreaterThanOrEqual(0)
+    expect(moon.azimuth).toBeLessThan(360)
+
+    const ocean = createOcean()
+    const sky = createSky()
+    try {
+      expect(ocean.uniforms.uMoonDir).toBeDefined()
+      expect(ocean.uniforms.uMoonStrength).toBeDefined()
+      expect(ocean.uniforms.uWindDir).toBeDefined()
+      expect(sky.uniforms.uCloudCover).toBeDefined()
+      expect(sky.uniforms.uMoonVisible).toBeDefined()
+      expect(sky.uniforms.uTime).toBeDefined()
+      const clear = skyColors(25, 0.1, 0.1)
+      const storm = skyColors(25, 0.1, 0.95)
+      expect(storm.zenith.b).toBeLessThan(clear.zenith.b)
+    } finally {
+      ocean.mesh.geometry.dispose()
+      ocean.mesh.material.dispose()
+      sky.mesh.geometry.dispose()
+      sky.mesh.material.dispose()
+      sky.stars.geometry.dispose()
+      sky.stars.material.dispose()
+    }
+  })
+
+  it('liefert Schornstein-Positionen für Rauchfahnen an allen Schiffsmodellen', () => {
+    const cases = [
+      { model: 'freighter', expected: 1 },
+      { model: 'tanker', expected: 1 },
+      { model: 'corvette', expected: 1 },
+      { model: 'destroyer', expected: 2 },
+    ]
+    for (const c of cases) {
+      const g = buildShipModel({
+        model: c.model,
+        length: 110,
+        beam: 15,
+        draft: 6,
+        freeboard: 5,
+        mastHeight: 28,
+      })
+      try {
+        expect(g.userData.funnels).toHaveLength(c.expected)
+        expect(g.userData.funnels[0].y).toBeGreaterThan(5)
+      } finally {
+        disposeShipModel(g)
+      }
     }
   })
 })

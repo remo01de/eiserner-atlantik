@@ -6,6 +6,7 @@ import { updateShips } from './DamageSystem.js'
 import { hasRunningTorpedoes, updateWeapons } from './TorpedoSystem.js'
 import { updateEscorts } from './EscortAI.js'
 import { hasShellsInFlight, updateDeckGun } from './DeckGun.js'
+import { syncTutorialProgress } from './tutorial.js'
 
 const MAX_REAL_DT = 0.1 // s – größere Lücken (Tab im Hintergrund) werden gekappt
 const MAX_SUBSTEP = 5 // s Simulationszeit pro Teilschritt
@@ -59,6 +60,7 @@ export class GameLoop {
       updateWeapons(store, dt)
       updateDeckGun(store)
       store.director.combat = updateEscorts(store, dt)
+      if (store.tutorial?.active) syncTutorialProgress(store)
       this.sensorAccumulator += dt
       if (this.sensorAccumulator >= SENSOR_INTERVAL) {
         this.sensorAccumulator = 0
